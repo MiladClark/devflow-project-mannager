@@ -1,5 +1,5 @@
 import { execFile, spawn, execSync, type ChildProcess, type SpawnOptions } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { accessSync, existsSync, readdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -209,6 +209,17 @@ function expandEnv(p: string, env: NodeJS.ProcessEnv = process.env): string {
   return p.replace(/%([^%]+)%/g, (_, name) => env[name] ?? process.env[name] ?? '')
 }
 
+/** `existsSync` uses stat(), which returns false for Windows app-execution aliases
+ * (WindowsApps\wt.exe and similar) even though the app is installed. */
+function pathExists(p: string): boolean {
+  try {
+    accessSync(p)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const VERSION_RE = /\d+\.\d+(?:\.\d+)?/
 
 async function detectTool(t: ToolDef): Promise<ToolStatus> {
@@ -225,7 +236,7 @@ async function detectTool(t: ToolDef): Promise<ToolStatus> {
   if (t.paths) {
     for (const p of t.paths) {
       const expanded = expandEnv(p, env)
-      if (!existsSync(expanded)) continue
+      if (!pathExists(expanded)) continue
       if (t.cmd) {
         const res = await run(expanded, t.versionArgs ?? ['--version'], 8000, env, cwd)
         if (res.code === 0) {
@@ -252,6 +263,9 @@ async function detectTool(t: ToolDef): Promise<ToolStatus> {
 }
 
 export async function detectTools(): Promise<ToolStatus[]> {
+  // Re-scan must see tools installed since the app launched. The PATH cache is
+  // otherwise frozen at the first lookup.
+  invalidateInstallPath()
   // run in small batches to avoid spawning ~17 processes at once
   const results: ToolStatus[] = []
   const queue = [...TOOLS]

@@ -270,11 +270,22 @@ export function AppsTools() {
   const [installs, setInstalls] = useState<Map<string, InstallState>>(new Map())
   const [refreshing, setRefreshing] = useState(false)
 
-  async function detect() {
+  async function detect(manual = false) {
     setRefreshing(true)
-    const list = await api.detectTools()
-    setStatuses(new Map(list.map((s) => [s.id, s])))
-    setRefreshing(false)
+    try {
+      const list = await api.detectTools()
+      setStatuses(new Map(list.map((s) => [s.id, s])))
+      if (manual) {
+        const found = list.filter((s) => s.installed).length
+        notify('success', 'Scan finished', `${found}/${TOOLS.length} tools detected on this machine.`, '/tools')
+      }
+    } catch (err) {
+      if (manual) {
+        notify('error', 'Scan failed', err instanceof Error ? err.message : String(err), '/tools')
+      }
+    } finally {
+      setRefreshing(false)
+    }
   }
 
   useEffect(() => {
@@ -376,11 +387,13 @@ export function AppsTools() {
           </p>
         </div>
         <button
-          onClick={detect}
+          type="button"
+          onClick={() => void detect(true)}
           disabled={refreshing}
           className="flex items-center gap-2 rounded-lg border border-edge px-3 py-2 text-sm text-slate-300 hover:border-accent/50 disabled:opacity-50"
         >
-          <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} /> Re-scan
+          <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+          {refreshing ? 'Scanning…' : 'Re-scan'}
         </button>
       </div>
 

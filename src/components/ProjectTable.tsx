@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -29,27 +29,60 @@ import type { Project, PortOwner, BuildEligibility, GitStatus } from '../shared/
 
 /** Positions a dropdown panel via a body portal, fixed to its trigger, so it
  * can escape the project table's `overflow-hidden` (needed for rounded corners).
- * `rightWidth` (for align:'right') must match the panel's rendered width — we can't
- * use `transform: translateX(-100%)` to align the right edge because the panel's
- * `animate-pop-in` entrance animation also drives `transform` and would clobber it. */
+ * Opens downward when the panel fits under the trigger, and upward when the
+ * bottom of the window would clip it. Width is measured (not translated) because
+ * `animate-pop-in` also drives `transform`. `rightWidth` is only a fallback
+ * before the panel has been measured. */
 function usePortalMenu(align: 'left' | 'right', rightWidth = 0) {
   const [open, setOpen] = useState(false)
   const [style, setStyle] = useState<React.CSSProperties>({})
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const placedKey = useRef('')
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
+    const gap = 4
+    const margin = 8
+    placedKey.current = ''
+
     function place() {
       const r = triggerRef.current?.getBoundingClientRect()
-      if (!r) return
-      setStyle(
-        align === 'left'
-          ? { position: 'fixed', top: r.bottom + 4, left: r.left }
-          : { position: 'fixed', top: r.bottom + 4, left: r.right - rightWidth },
-      )
+      const menu = menuRef.current
+      if (!r || !menu) return
+
+      const menuW = menu.offsetWidth || rightWidth
+      const naturalH = menu.scrollHeight
+      const spaceBelow = window.innerHeight - r.bottom - gap - margin
+      const spaceAbove = r.top - gap - margin
+      const openUp = naturalH > spaceBelow && spaceAbove > spaceBelow
+      const available = Math.max(openUp ? spaceAbove : spaceBelow, 0)
+      const height = Math.min(naturalH, available)
+      const top = openUp ? Math.max(margin, r.top - gap - height) : r.bottom + gap
+
+      let left = align === 'left' ? r.left : r.right - menuW
+      const maxLeft = window.innerWidth - menuW - margin
+      if (left > maxLeft) left = Math.max(margin, maxLeft)
+      if (left < margin) left = margin
+
+      const capped = naturalH > available
+      const key = `${Math.round(top)}|${Math.round(left)}|${capped ? Math.round(available) : 0}|${openUp ? 1 : 0}`
+      if (key === placedKey.current) return
+      placedKey.current = key
+      setStyle({
+        position: 'fixed',
+        top,
+        left,
+        maxHeight: capped ? available : undefined,
+        overflowY: capped ? 'auto' : undefined,
+        transformOrigin: openUp ? 'bottom center' : 'top center',
+      })
     }
+
     place()
+    const ro = new ResizeObserver(place)
+    if (menuRef.current) ro.observe(menuRef.current)
+
     function onDown(e: PointerEvent) {
       const t = e.target as Node
       if (triggerRef.current?.contains(t) || menuRef.current?.contains(t)) return
@@ -62,6 +95,7 @@ function usePortalMenu(align: 'left' | 'right', rightWidth = 0) {
     window.addEventListener('scroll', onClose, true)
     window.addEventListener('resize', onClose)
     return () => {
+      ro.disconnect()
       document.removeEventListener('pointerdown', onDown)
       window.removeEventListener('scroll', onClose, true)
       window.removeEventListener('resize', onClose)
@@ -103,7 +137,7 @@ function FrameworkCell({ project, git }: { project: Project; git?: GitStatus }) 
             ref={menuRef}
             style={style}
             onClick={(e) => e.stopPropagation()}
-            className="app-frost-popover animate-pop-in z-50 min-w-52 rounded-lg border border-edge p-2.5 shadow-2xl shadow-black/50"
+            className="app-frost-popover animate-pop-in z-50 w-max min-w-52 rounded-lg border border-edge p-2.5 shadow-2xl shadow-black/50"
           >
             <p className="mb-1.5 px-1 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">Stack</p>
             <div className="mb-1 flex flex-wrap gap-1 px-1">
@@ -222,7 +256,7 @@ function RowActionsMenu({
             ref={menuRef}
             style={style}
             onClick={(e) => e.stopPropagation()}
-            className="app-frost-popover animate-pop-in z-50 min-w-48 rounded-lg border border-edge p-1 shadow-2xl shadow-black/50"
+            className="app-frost-popover animate-pop-in z-50 w-max min-w-48 rounded-lg border border-edge p-1 shadow-2xl shadow-black/50"
           >
             {busy ? (
               <>

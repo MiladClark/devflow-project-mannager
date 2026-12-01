@@ -946,7 +946,7 @@ dependencies = [
 
 [[package]]
 name = "devflow-account"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -968,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "devflow-build"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "devflow-core",
@@ -987,7 +987,7 @@ dependencies = [
 
 [[package]]
 name = "devflow-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dirs 6.0.0",
  "futures",
@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "devflow-manager"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "devflow-account",
  "devflow-build",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "devflow-net"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "devflow-core",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "devflow-netd"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "devflow-netproto"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1073,7 +1073,7 @@ dependencies = [
 
 [[package]]
 name = "devflow-netsys"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "devflow-netproto",
  "log",
@@ -1086,7 +1086,7 @@ dependencies = [
 
 [[package]]
 name = "devflow-projects"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "devflow-core",
@@ -1103,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "devflow-runner"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "devflow-core",
  "devflow-sys",
@@ -1120,7 +1120,7 @@ dependencies = [
 
 [[package]]
 name = "devflow-scaffold"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "devflow-core",
  "devflow-sys",
@@ -1136,7 +1136,7 @@ dependencies = [
 
 [[package]]
 name = "devflow-sys"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "devflow-core",
  "dirs 6.0.0",

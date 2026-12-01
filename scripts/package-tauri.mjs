@@ -139,7 +139,6 @@ if (!appExe) {
 }
 copyFileSync(appExe, path.join(stage, 'DevFlow Manager.exe'))
 for (const f of readdirSync(resources)) {
-  if (f === 'README.txt') continue
   copyFileSync(path.join(resources, f), path.join(stage, f))
 }
 const zipName = `devflow-${version}-win-x64.zip`

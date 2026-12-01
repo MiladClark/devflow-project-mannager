@@ -66,14 +66,25 @@ pub async fn list(force: bool) -> Vec<DataSource> {
     rescan().await.into_iter().map(|e| e.ds().clone()).collect()
 }
 
+/// A finished scan may be handed to a caller only if it STARTED after that
+/// caller arrived — a scan already running when the caller arrived began
+/// before the caller's own change (e.g. an added SQLite file) and would return
+/// a stale list.
+fn may_reuse(last_done_scan_started: u64, scans_started_when_arrived: u64) -> bool {
+    last_done_scan_started > scans_started_when_arrived
+}
+
 /// Full discovery; concurrent callers share one scan.
 pub async fn rescan() -> Vec<SourceEntry> {
     use std::sync::atomic::{AtomicU64, Ordering};
-    static GEN: AtomicU64 = AtomicU64::new(0);
-    let gen_before = GEN.load(Ordering::SeqCst);
+    /// number of scans started so far (incremented under the scan lock)
+    static STARTED: AtomicU64 = AtomicU64::new(0);
+    /// `STARTED` value of the most recent finished scan
+    static DONE: AtomicU64 = AtomicU64::new(0);
+    let arrived = STARTED.load(Ordering::SeqCst);
     let guard = scan_lock().lock().await;
-    // someone else finished a scan while we waited → reuse it
-    if GEN.load(Ordering::SeqCst) != gen_before {
+    // a scan that began after we arrived finished while we waited → reuse it
+    if may_reuse(DONE.load(Ordering::SeqCst), arrived) {
         if let Some(v) = cache().read().clone() {
             drop(guard);
             return v
@@ -85,6 +96,7 @@ pub async fn rescan() -> Vec<SourceEntry> {
                 .collect();
         }
     }
+    let this_scan = STARTED.fetch_add(1, Ordering::SeqCst) + 1;
     let (docker, services, conns, files, remote) =
         tokio::join!(scan_docker(), scan_services(), scan_connections(), scan_sqlite_files(), crate::remote::scan());
     let mut all: Vec<SourceEntry> = Vec::new();
@@ -98,9 +110,25 @@ pub async fn rescan() -> Vec<SourceEntry> {
         e.ds = Some(ds);
     }
     *cache().write() = Some(all.clone());
-    GEN.fetch_add(1, Ordering::SeqCst);
+    DONE.store(this_scan, Ordering::SeqCst);
     drop(guard);
     all
+}
+
+#[cfg(test)]
+mod rescan_reuse_tests {
+    use super::may_reuse;
+
+    #[test]
+    fn only_scans_started_after_arrival_are_reused() {
+        // a scan was running when we arrived (started = 1, we saw 1): it began
+        // before our change → must NOT be reused, even once it finishes
+        assert!(!may_reuse(1, 1));
+        // nothing finished since we arrived
+        assert!(!may_reuse(0, 1));
+        // another waiter's scan started after we arrived (2 > 1) and finished → reuse
+        assert!(may_reuse(2, 1));
+    }
 }
 
 /// Look a source up (rescans once when unknown).

@@ -5,7 +5,8 @@
  * (crates/core/src/registry.rs). Events arrive as Tauri events named after
  * the channel with the positional args array as payload.
  *
- * Must be imported before anything reads `window.api` (first import in main.tsx).
+ * `lib/ipc.ts` imports `tauriApi` from here directly; don't make it depend on
+ * import order in main.tsx (bundle chunking does not preserve it).
  */
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -313,8 +314,20 @@ const api = {
   onDockerContextChanged: lis('docker:contextChanged'),
 }
 
-if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+/** True when running inside the Tauri desktop shell (WebView2 with the Rust backend). */
+export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+
+if (isTauri) {
   ;(window as unknown as { api: typeof api }).api = api
 }
 
-export {}
+/**
+ * The bridge itself, or null outside Tauri. `lib/ipc.ts` imports this binding
+ * directly instead of relying on the side effect above: the production bundle
+ * splits ipc.ts into its own shared chunk, which the entry chunk imports — and
+ * so evaluates — BEFORE the entry body that sets `window.api`. Reading only
+ * `window.api` there made every packaged build fall back to the browser mock
+ * ("Sign in is only available in the DevFlow desktop app."). A direct import
+ * makes the bundler order this module first, whatever the chunking.
+ */
+export const tauriApi: typeof api | null = isTauri ? api : null

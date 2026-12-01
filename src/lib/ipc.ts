@@ -61,6 +61,9 @@ import type { DataApi } from '../shared/data'
 import type { RemoteApi } from '../shared/remote'
 import { createNetworkMock } from './net-mock'
 import { attachDataMock } from './data-mock'
+// Direct (not side-effect) import: guarantees the bridge evaluates before this
+// module in the production bundle — see the note on `tauriApi`.
+import { tauriApi } from './tauri-bridge'
 
 /** window.api — the desktop backend surface (network control lives in NetworkApi, the Data workspace in DataApi, SSH hosts in RemoteApi). */
 export interface Api extends NetworkApi, DataApi, RemoteApi {
@@ -774,5 +777,8 @@ function mockEligibilityFor(project: Project | undefined): BuildEligibility {
   }
 }
 
-export const api: Api = window.api ?? createMockApi()
-export const isElectron = !!window.api
+const desktopApi = (tauriApi as unknown as Api | null) ?? window.api ?? null
+
+export const api: Api = desktopApi ?? createMockApi()
+/** True in the desktop app (Tauri shell); false only in the browser preview. */
+export const isElectron = desktopApi !== null

@@ -5,3 +5,5 @@
 *.ico binary
 *.icns binary
 *.png binary
+# captured Linux/Docker output used as test fixtures — keep byte-exact
+crates/**/testdata/** -text

@@ -6,7 +6,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 authors = ["DevTune"]
 license = "UNLICENSED"
@@ -22,6 +22,9 @@ devflow-account = { path = "crates/account" }
 devflow-netproto = { path = "crates/netproto" }
 devflow-net = { path = "crates/net" }
 devflow-netsys = { path = "crates/netsys" }
+devflow-data = { path = "crates/data" }
+devflow-docker = { path = "crates/docker" }
+devflow-remote = { path = "crates/remote" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -51,6 +54,9 @@ libloading = "0.8"
 windows-service = "0.8"
 socket2 = { version = "0.6", features = ["all"] }
 png = "0.18"
+bollard = "0.22"
+# devflow-remote (SSH client; ring backend — aws-lc-rs needs NASM/cmake on Windows)
+russh = { version = "0.65", default-features = false, features = ["ring", "rsa", "flate2"] }
 windows = { version = "0.61", features = [
   "Win32_Globalization",
   "Win32_Foundation",
@@ -73,7 +79,19 @@ windows = { version = "0.61", features = [
   "Win32_System_SystemInformation",
   "Win32_System_LibraryLoader",
   "Win32_Storage_FileSystem",
+  "Win32_Security_Cryptography",
 ] }
+# devflow-data (database explorer drivers)
+tokio-postgres = "0.7"
+postgres-protocol = "0.6"
+fallible-iterator = "0.2"
+tokio-postgres-rustls = { version = "0.14", features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+mysql_async = { version = "0.37", default-features = false, features = ["default-rustls-ring"] }
+rusqlite = { version = "0.37", features = ["bundled", "column_decltype"] }
+mongodb = { version = "3", default-features = false, features = ["compat-3-0-0", "rustls-tls"] }
+redis = { version = "1", default-features = false, features = ["tokio-comp", "acl", "streams"] }
+sha1 = "0.10"
 
 [profile.release]
 codegen-units = 1

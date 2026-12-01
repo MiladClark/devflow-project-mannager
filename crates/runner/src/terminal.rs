@@ -10,8 +10,23 @@
 //! emitting; a writer thread fed by a channel (so `term:write` never blocks);
 //! a waiter thread that, when the shell exits, closes the pseudoconsole so the
 //! reader sees EOF and the pump can emit the remaining output + `term:exit`.
+//!
+//! Besides the interactive shells, `term:create` runs an arbitrary program in
+//! the same session machinery (used by `docker:shell` / `data:openShell`):
+//!
+//! ```text
+//! { shell: "custom", command: ["docker", "exec", "-it", "<id>", "sh"],
+//!   title?: "redis (sh)", env?: { "NAME": "value" }, cwd?, cols?, rows?, projectId? }
+//! ```
+//!
+//! `command` is an argv (no shell parsing): `command[0]` is resolved on the
+//! refreshed PATH (`devflow_sys::env::which`, honouring PATHEXT) unless it is
+//! an absolute path to an existing file. `title` (≤ 120 chars) is what
+//! `term:list` shows; `env` entries are added to the child's environment
+//! (after PATH, so they may override it). `title` and `env` are honoured for
+//! the built-in shells too; without them nothing changes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -59,7 +74,45 @@ impl CreateResult {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
+/// `env` carries secrets (PGPASSWORD, MYSQL_PWD, REDISCLI_AUTH… from
+/// `data:openShell`): debug output shows the names only.
+struct EnvNames<'a>(&'a [(String, String)]);
+
+impl std::fmt::Debug for EnvNames<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.0.iter().map(|(k, _)| (k, "***"))).finish()
+    }
+}
+
+impl std::fmt::Debug for CreateOpts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let env: Vec<(String, String)> = self.env.iter().flatten().map(|(k, v)| (k.clone(), v.clone())).collect();
+        f.debug_struct("CreateOpts")
+            .field("project_id", &self.project_id)
+            .field("cwd", &self.cwd)
+            .field("shell", &self.shell)
+            .field("cols", &self.cols)
+            .field("rows", &self.rows)
+            .field("command", &self.command)
+            .field("title", &self.title)
+            .field("env", &EnvNames(&env))
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for Launch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Launch")
+            .field("file", &self.file)
+            .field("args", &self.args)
+            .field("shell", &self.shell)
+            .field("title", &self.title)
+            .field("env", &EnvNames(&self.env))
+            .finish()
+    }
+}
+
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateOpts {
     #[serde(default)]
@@ -72,6 +125,101 @@ pub struct CreateOpts {
     pub cols: Option<f64>,
     #[serde(default)]
     pub rows: Option<f64>,
+    /// `shell: "custom"` only: argv of the program to run (`command[0]` = program).
+    #[serde(default)]
+    pub command: Option<Vec<String>>,
+    /// Session title shown by `term:list` (default: the shell / program name).
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Extra environment variables for the child.
+    #[serde(default)]
+    pub env: Option<BTreeMap<String, String>>,
+}
+
+/// Shell id for an arbitrary argv (`CreateOpts::command`).
+pub const CUSTOM_SHELL: &str = "custom";
+const MAX_TITLE_CHARS: usize = 120;
+const MAX_ARGS: usize = 256;
+const MAX_ARG_LEN: usize = 8 * 1024;
+
+/// What to spawn for a `term:create` request.
+#[derive(Clone, PartialEq)]
+pub struct Launch {
+    pub file: String,
+    pub args: Vec<String>,
+    /// `TermSessionInfo::shell`
+    pub shell: String,
+    pub title: String,
+    pub env: Vec<(String, String)>,
+}
+
+/// Validate a session title: trimmed, control characters dropped, ≤ 120 chars.
+fn clean_title(t: &str) -> Option<String> {
+    let s: String = t.chars().filter(|c| !c.is_control()).collect();
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.chars().take(MAX_TITLE_CHARS).collect())
+}
+
+/// `env` entries → `(key, value)`, rejecting what CreateProcess can't carry.
+fn clean_env(env: Option<&BTreeMap<String, String>>) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    for (k, v) in env.into_iter().flatten() {
+        if k.is_empty() || k.contains(['=', '\0']) || v.contains('\0') {
+            return Err(format!("Invalid environment variable: {k:?}"));
+        }
+        out.push((k.clone(), v.clone()));
+    }
+    Ok(out)
+}
+
+/// `"redis-cli"` / `"C:\\x\\docker.exe"` → `"redis-cli"` / `"docker"` (for default titles).
+fn program_label(program: &str) -> String {
+    let base = program.rsplit(['\\', '/']).next().unwrap_or(program);
+    let lower = base.to_ascii_lowercase();
+    match lower.rfind('.') {
+        Some(i) if matches!(&lower[i..], ".exe" | ".cmd" | ".bat" | ".com") => base[..i].to_string(),
+        _ => base.to_string(),
+    }
+}
+
+/// Resolve what to spawn. `which` maps a program name to an executable path
+/// (`devflow_sys::env::which` in the app; injectable for tests).
+pub fn resolve_launch(opts: &CreateOpts, which: impl Fn(&str) -> Option<String>) -> Result<Launch, String> {
+    let shell = opts.shell.clone().unwrap_or_default();
+    let env = clean_env(opts.env.as_ref())?;
+    let title = opts.title.as_deref().and_then(clean_title);
+    if shell != CUSTOM_SHELL {
+        let Some((file, args)) = shell_command(&shell) else {
+            return Err(format!("{shell} is not available on this system."));
+        };
+        let default_title = if shell == "gitbash" { "Git Bash".to_string() } else { shell.clone() };
+        return Ok(Launch { file, args, shell, title: title.unwrap_or(default_title), env });
+    }
+    let argv = opts.command.as_deref().unwrap_or_default();
+    let Some(program) = argv.first().map(|p| p.trim()).filter(|p| !p.is_empty()) else {
+        return Err("term:create: `command` must be a non-empty argv for shell \"custom\"".to_string());
+    };
+    if argv.len() > MAX_ARGS || argv.iter().any(|a| a.contains('\0') || a.len() > MAX_ARG_LEN) {
+        return Err("term:create: invalid `command`".to_string());
+    }
+    let is_path = Path::new(program).is_absolute();
+    let file = if is_path {
+        Path::new(program).is_file().then(|| program.to_string())
+    } else if program.contains(['\\', '/']) {
+        None // relative paths are ambiguous (cwd vs PATH) — refuse
+    } else {
+        which(program)
+    };
+    let Some(file) = file else {
+        return Err(format!("{program} was not found on PATH."));
+    };
+    let args = argv[1..].to_vec();
+    let default_title = {
+        let mut parts = vec![program_label(program)];
+        parts.extend(args.iter().cloned());
+        clean_title(&parts.join(" ")).unwrap_or_else(|| program_label(program))
+    };
+    Ok(Launch { file, args, shell: CUSTOM_SHELL.to_string(), title: title.unwrap_or(default_title), env })
 }
 
 // ---------------------------------------------------------------------------
@@ -246,7 +394,15 @@ struct Spawned {
     writer: Box<dyn Write + Send>,
 }
 
-fn spawn_pty(file: &str, args: &[String], cwd: &str, cols: u16, rows: u16, path: &str) -> Result<Spawned, String> {
+fn spawn_pty(
+    file: &str,
+    args: &[String],
+    cwd: &str,
+    cols: u16,
+    rows: u16,
+    path: &str,
+    env: &[(String, String)],
+) -> Result<Spawned, String> {
     let pair = native_pty_system()
         .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
         .map_err(|e| e.to_string())?;
@@ -254,6 +410,9 @@ fn spawn_pty(file: &str, args: &[String], cwd: &str, cols: u16, rows: u16, path:
     cmd.args(args);
     cmd.cwd(cwd);
     cmd.env("PATH", path);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
     // only the master may keep the pseudoconsole alive
     drop(pair.slave);
@@ -283,9 +442,18 @@ pub async fn create_session(opts: CreateOpts) -> CreateResult {
         return CreateResult::fail("DevFlow is quitting");
     }
 
-    let shell = opts.shell.clone().unwrap_or_default();
-    let Some((file, args)) = shell_command(&shell) else {
-        return CreateResult::fail(format!("{shell} is not available on this system."));
+    // `which` may refresh the PATH cache (registry read) — off the async threads
+    let launch = if opts.shell.as_deref() == Some(CUSTOM_SHELL) {
+        let o = opts.clone();
+        tokio::task::spawn_blocking(move || resolve_launch(&o, devflow_sys::env::which))
+            .await
+            .unwrap_or_else(|_| Err("Failed to start terminal.".to_string()))
+    } else {
+        resolve_launch(&opts, |_| None)
+    };
+    let Launch { file, args, shell, title: shell_title, env } = match launch {
+        Ok(l) => l,
+        Err(e) => return CreateResult::fail(e),
     };
     let cols = dim(opts.cols, 80, 20);
     let rows = dim(opts.rows, 24, 5);
@@ -297,7 +465,8 @@ pub async fn create_session(opts: CreateOpts) -> CreateResult {
         .unwrap_or_default();
     let path = spawn_path().await;
 
-    let spawned = match tokio::task::spawn_blocking(move || spawn_pty(&file, &args, &cwd, cols, rows, &path)).await {
+    let spawned = match tokio::task::spawn_blocking(move || spawn_pty(&file, &args, &cwd, cols, rows, &path, &env)).await
+    {
         Ok(Ok(s)) => s,
         Ok(Err(e)) => return CreateResult::fail(e),
         Err(_) => return CreateResult::fail("Failed to start terminal."),
@@ -357,7 +526,6 @@ pub async fn create_session(opts: CreateOpts) -> CreateResult {
         });
     }
 
-    let shell_title = if shell == "gitbash" { "Git Bash".to_string() } else { shell.clone() };
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let session = Arc::new(Session {
         info: TermSessionInfo {
@@ -617,6 +785,143 @@ mod tests {
         assert_eq!(dim(Some(132.0), 80, 20), 132);
     }
 
+    fn custom(cmd: &[&str]) -> CreateOpts {
+        CreateOpts {
+            shell: Some(CUSTOM_SHELL.into()),
+            command: Some(cmd.iter().map(|s| s.to_string()).collect()),
+            ..Default::default()
+        }
+    }
+
+    fn fake_which(p: &str) -> Option<String> {
+        (p == "docker").then(|| r"C:\Program Files\Docker\Docker\resources\bin\docker.exe".to_string())
+    }
+
+    #[test]
+    fn custom_command_argv_resolution() {
+        // argv is kept verbatim (no shell parsing); program resolved via `which`
+        let l = resolve_launch(&custom(&["docker", "exec", "-it", "abc123", "sh"]), fake_which).unwrap();
+        assert_eq!(l.file, r"C:\Program Files\Docker\Docker\resources\bin\docker.exe");
+        assert_eq!(l.args, vec!["exec", "-it", "abc123", "sh"]);
+        assert_eq!(l.shell, "custom");
+        assert_eq!(l.title, "docker exec -it abc123 sh");
+        assert!(l.env.is_empty());
+
+        // arguments with spaces / quotes / shell metacharacters stay single args
+        let l = resolve_launch(&custom(&["docker", "exec", "x", "psql", "-c", "select 1; & | \"q\""]), fake_which).unwrap();
+        assert_eq!(l.args.last().unwrap(), "select 1; & | \"q\"");
+
+        // explicit title + env
+        let mut o = custom(&["docker", "exec", "-it", "db", "psql"]);
+        o.title = Some("  postgres\n(psql)  ".into());
+        o.env = Some(BTreeMap::from([("PGPASSWORD".to_string(), "s3cret".to_string())]));
+        let l = resolve_launch(&o, fake_which).unwrap();
+        assert_eq!(l.title, "postgres(psql)");
+        assert_eq!(l.env, vec![("PGPASSWORD".to_string(), "s3cret".to_string())]);
+        o.title = Some("x".repeat(500));
+        assert_eq!(resolve_launch(&o, fake_which).unwrap().title.chars().count(), 120);
+
+        // errors
+        let err = |o: &CreateOpts| resolve_launch(o, fake_which).unwrap_err();
+        assert!(err(&custom(&[])).contains("non-empty argv"));
+        assert!(err(&custom(&["  "])).contains("non-empty argv"));
+        assert_eq!(err(&custom(&["nope-not-here", "x"])), "nope-not-here was not found on PATH.");
+        assert_eq!(err(&custom(&[r"bin\docker", "x"])), r"bin\docker was not found on PATH.");
+        assert_eq!(err(&custom(&[r"C:\definitely\missing.exe"])), r"C:\definitely\missing.exe was not found on PATH.");
+        assert!(err(&custom(&["docker", "a\0b"])).contains("invalid `command`"));
+        let mut bad_env = custom(&["docker"]);
+        bad_env.env = Some(BTreeMap::from([("A=B".to_string(), "x".to_string())]));
+        assert!(err(&bad_env).contains("Invalid environment variable"));
+        let mut no_cmd = custom(&[]);
+        no_cmd.command = None;
+        assert!(err(&no_cmd).contains("non-empty argv"));
+
+        // absolute path to an existing program is used as-is (no PATH lookup)
+        let cmd = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
+        let l = resolve_launch(&custom(&[&cmd, "/c", "echo"]), |_| None).unwrap();
+        assert_eq!(l.file, cmd);
+        assert_eq!(l.title, "cmd /c echo");
+        assert_eq!(program_label(r"C:\x\Docker.EXE"), "Docker");
+        assert_eq!(program_label("redis-cli"), "redis-cli");
+    }
+
+    #[test]
+    fn debug_output_never_shows_env_values() {
+        let mut o = custom(&["docker", "exec", "-it", "db", "psql"]);
+        o.env = Some(BTreeMap::from([("PGPASSWORD".to_string(), "s3cret-value".to_string())]));
+        let opts = format!("{o:?}");
+        assert!(opts.contains("PGPASSWORD") && !opts.contains("s3cret-value"), "{opts}");
+        let l = resolve_launch(&o, fake_which).unwrap();
+        let launch = format!("{l:?}");
+        assert!(launch.contains("PGPASSWORD") && !launch.contains("s3cret-value"), "{launch}");
+    }
+
+    #[test]
+    fn builtin_shells_unchanged_by_launch_resolution() {
+        let opts = |s: &str| CreateOpts { shell: Some(s.into()), ..Default::default() };
+        let l = resolve_launch(&opts("cmd"), |_| None).unwrap();
+        assert_eq!((l.file.as_str(), l.shell.as_str(), l.title.as_str()), ("cmd.exe", "cmd", "cmd"));
+        assert!(l.args.is_empty() && l.env.is_empty());
+        let l = resolve_launch(&opts("powershell"), |_| None).unwrap();
+        assert_eq!((l.title.as_str(), l.args.clone()), ("powershell", vec!["-NoLogo".to_string()]));
+        if Path::new(GIT_BASH).exists() {
+            assert_eq!(resolve_launch(&opts("gitbash"), |_| None).unwrap().title, "Git Bash");
+        }
+        // `command` is ignored for built-in shells; unknown shells keep the old error
+        let mut o = opts("cmd");
+        o.command = Some(vec!["evil.exe".into()]);
+        assert_eq!(resolve_launch(&o, |_| None).unwrap().file, "cmd.exe");
+        assert_eq!(resolve_launch(&opts("fish"), |_| None).unwrap_err(), "fish is not available on this system.");
+        assert_eq!(
+            resolve_launch(&CreateOpts::default(), |_| None).unwrap_err(),
+            " is not available on this system."
+        );
+        // the old wire shape still deserializes; new fields are optional
+        let o: CreateOpts = serde_json::from_value(serde_json::json!({ "shell": "cmd", "cols": 80 })).unwrap();
+        assert!(o.command.is_none() && o.title.is_none() && o.env.is_none());
+        let o: CreateOpts = serde_json::from_value(serde_json::json!({
+            "shell": "custom", "command": ["docker", "ps"], "title": "t", "env": { "A": "1" }
+        }))
+        .unwrap();
+        assert_eq!(o.command.as_deref(), Some(&["docker".to_string(), "ps".to_string()][..]));
+        assert_eq!(o.env.unwrap()["A"], "1");
+    }
+
+    /// Real ConPTY: `term:create` with a custom argv runs it in a session that
+    /// `term:list` shows with its title, streams `term:data` and ends with `term:exit`.
+    /// `cargo test -p devflow-runner -- --ignored custom_command_session`
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore]
+    async fn custom_command_session() {
+        // another ignored test may have run the quit path in this process
+        crate::util::QUITTING.store(false, Ordering::SeqCst);
+        let data: Arc<Mutex<String>> = Arc::default();
+        let exit: Arc<Mutex<Option<Value>>> = Arc::default();
+        {
+            let d = data.clone();
+            devflow_core::subscribe("term:data", move |a| d.lock().push_str(a[1].as_str().unwrap_or("")));
+            let e = exit.clone();
+            devflow_core::subscribe("term:exit", move |a| *e.lock() = Some(a[1].clone()));
+        }
+        let mut o = custom(&["cmd", "/d", "/c", "echo custom-%MARK%-ok & ping -n 2 127.0.0.1 >nul"]);
+        o.title = Some("my session".into());
+        o.env = Some(BTreeMap::from([("MARK".to_string(), "xyz".to_string())]));
+        let res = create_session(o).await;
+        assert!(res.ok, "{res:?}");
+        let sid = res.session_id.unwrap();
+        let listed = list_sessions(None);
+        let me = listed.iter().find(|s| s.session_id == sid).expect("listed");
+        assert_eq!((me.shell.as_str(), me.title.as_str()), ("custom", "my session"));
+        let end = Instant::now() + Duration::from_secs(15);
+        while exit.lock().is_none() && Instant::now() < end {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let text = data.lock().clone();
+        assert!(text.contains("custom-xyz-ok"), "output: {text:?}");
+        assert_eq!(*exit.lock(), Some(Value::from(0)), "output: {text:?}");
+        assert!(list_sessions(None).iter().all(|s| s.session_id != sid));
+    }
+
     /// PTY output with VT sequences (CSI incl. private modes, OSC titles) removed.
     fn vt_text(bytes: &[u8]) -> String {
         let re = regex::Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07").unwrap();
@@ -637,7 +942,7 @@ mod tests {
         let path = std::env::var("PATH").unwrap_or_default();
         let cwd = std::env::temp_dir().to_string_lossy().into_owned();
         let Spawned { master, mut child, mut reader, mut writer } =
-            spawn_pty("cmd.exe", &[], &cwd, 80, 24, &path).expect("spawn cmd.exe in a pty");
+            spawn_pty("cmd.exe", &[], &cwd, 80, 24, &path, &[]).expect("spawn cmd.exe in a pty");
         let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
         std::thread::spawn(move || {
             let mut buf = [0u8; 4096];

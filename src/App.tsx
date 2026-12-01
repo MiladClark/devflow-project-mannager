@@ -1,5 +1,5 @@
 import { useEffect, useState, lazy, Suspense } from 'react'
-import { HashRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom'
+import { HashRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useApp } from './state/store'
 import { Sidebar } from './components/Sidebar'
 import { TopBar } from './components/TopBar'
@@ -12,7 +12,11 @@ const Dashboard = lazy(() => import('./pages/Dashboard').then((m) => ({ default:
 const Projects = lazy(() => import('./pages/Projects').then((m) => ({ default: m.Projects })))
 const ProjectDetail = lazy(() => import('./pages/ProjectDetail').then((m) => ({ default: m.ProjectDetail })))
 const Logs = lazy(() => import('./pages/Logs').then((m) => ({ default: m.Logs })))
-const Database = lazy(() => import('./pages/Database').then((m) => ({ default: m.Database })))
+const DataExplorer = lazy(() => import('./pages/DataExplorer').then((m) => ({ default: m.DataExplorer })))
+const Containers = lazy(() => import('./pages/Containers').then((m) => ({ default: m.Containers })))
+const ContainerDetail = lazy(() => import('./pages/ContainerDetail').then((m) => ({ default: m.ContainerDetail })))
+const Servers = lazy(() => import('./pages/Servers').then((m) => ({ default: m.Servers })))
+const ServerDetail = lazy(() => import('./pages/ServerDetail').then((m) => ({ default: m.ServerDetail })))
 const Connections = lazy(() => import('./pages/Connections').then((m) => ({ default: m.Connections })))
 const AppsTools = lazy(() => import('./pages/AppsTools').then((m) => ({ default: m.AppsTools })))
 const Account = lazy(() => import('./pages/Account').then((m) => ({ default: m.Account })))
@@ -30,6 +34,7 @@ import { ShortcutHelp } from './components/ShortcutHelp'
 import { Toaster } from './components/Toaster'
 import { GuestBanner } from './components/GuestBanner'
 import { ConfirmDialog } from './components/ConfirmDialog'
+import { HostKeyDialog } from './components/servers/HostKeyDialog'
 import { PAGES } from './lib/nav'
 import { api } from './lib/ipc'
 import { useGuestLock } from './lib/guest'
@@ -133,7 +138,13 @@ function Layout() {
               <Route path="/logs" element={<Logs />} />
               <Route path="/system" element={<SystemHealth />} />
               <Route path="/network" element={<Network />} />
-              <Route path="/database" element={<Database />} />
+              <Route path="/data" element={<DataExplorer />} />
+              <Route path="/containers" element={<Containers />} />
+              <Route path="/containers/:id" element={<ContainerDetail />} />
+              <Route path="/servers" element={<Servers />} />
+              <Route path="/servers/:id" element={<ServerDetail />} />
+              {/* the Data workspace replaced the old Database page — keep old links working */}
+              <Route path="/database" element={<Navigate to="/data" replace />} />
               <Route path="/connections" element={<Connections />} />
               <Route path="/tools" element={<AppsTools />} />
               <Route path="/account" element={<Account />} />
@@ -163,6 +174,7 @@ export default function App() {
       <Splash ready={loaded} />
       <Toaster />
       <ConfirmDialog />
+      <HostKeyDialog />
       <UpdateRoot />
       <OnboardingGate>
         <LoginGate>

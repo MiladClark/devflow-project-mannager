@@ -1,7 +1,7 @@
 {
   "name": "devflow-manager",
   "productName": "DevFlow Manager",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Windows desktop app to create, run, monitor and configure local dev projects",
   "author": "DevTune",
   "private": true,
@@ -24,7 +24,14 @@
     "@tauri-apps/api": "^2.13.0"
   },
   "devDependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-sql": "^6.10.0",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
     "@fontsource/poppins": "^5.2.7",
+    "@lezer/highlight": "^1.2.5",
     "@tailwindcss/vite": "^4.0.0",
     "@tauri-apps/cli": "^2.13.0",
     "@types/node": "^26.1.1",
@@ -33,6 +40,7 @@
     "@vitejs/plugin-react": "^6.0.4",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
+    "codemirror": "^6.0.2",
     "lucide-react": "^1.26.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Plug,
   Plus,
@@ -15,8 +16,9 @@ import {
   Container,
   FolderKanban,
   Link2,
+  DatabaseZap,
 } from 'lucide-react'
-import { api } from '../lib/ipc'
+import { api, isElectron } from '../lib/ipc'
 import { useApp } from '../state/store'
 import { notify } from '../state/notifications'
 import { confirmAction } from '../state/confirm'
@@ -24,6 +26,7 @@ import { timeAgo } from '../lib/format'
 import { PageSection, PageSubsection, PageDivider } from '../components/PageSection'
 import { ContentReveal, Skeleton } from '../components/Skeleton'
 import type { DbConnection, DbKind, SslMode, ConnectionTestResult, ApplyEnvResult, DbContainer, Project } from '../shared/types'
+import { EngineLogo } from '../components/data/EngineLogo'
 
 function newConnection(): DbConnection {
   return {
@@ -78,16 +81,8 @@ function Field({ label, children, hint }: { label: string; children: React.React
   )
 }
 
-function EngineBadge({ kind }: { kind: DbKind }) {
-  return (
-    <span
-      className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide uppercase ${
-        kind === 'postgres' ? 'bg-sky-500/15 text-sky-400' : 'bg-amber-500/15 text-amber-400'
-      }`}
-    >
-      {kind === 'postgres' ? 'PG' : 'SQL'}
-    </span>
-  )
+function EngineBadge({ kind, size = 26 }: { kind: DbKind; size?: number }) {
+  return <EngineLogo engine={kind} size={size} />
 }
 
 function ConnectionListItem({
@@ -95,16 +90,27 @@ function ConnectionListItem({
   selected,
   projectName,
   onSelect,
+  onExplore,
 }: {
   connection: DbConnection
   selected: boolean
   projectName?: string
   onSelect: () => void
+  onExplore?: () => void
 }) {
   return (
-    <button
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onSelect}
-      className={`w-full rounded-xl border p-3 text-left transition-colors ${
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onSelect()
+        }
+      }}
+      aria-pressed={selected}
+      className={`group relative w-full cursor-pointer rounded-xl border p-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
         selected
           ? 'border-accent/50 bg-panel shadow-sm shadow-accent/5'
           : 'border-edge bg-panel2 hover:border-slate-600 hover:bg-panel'
@@ -135,7 +141,21 @@ function ConnectionListItem({
           )}
         </div>
       </div>
-    </button>
+      {onExplore && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            onExplore()
+          }}
+          title="Open in Explorer"
+          aria-label={`Open ${c.name} in the Data Explorer`}
+          className="absolute top-2.5 right-2.5 flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-accent/10 hover:text-accent focus-visible:opacity-100"
+        >
+          <DatabaseZap size={14} />
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -145,12 +165,16 @@ function ConnectionListGroup({
   projects,
   selectedId,
   onSelect,
+  onExplore,
+  savedIds,
 }: {
   title: string
   connections: DbConnection[]
   projects: Project[]
   selectedId: string
   onSelect: (id: string) => void
+  onExplore: (id: string) => void
+  savedIds: Set<string>
 }) {
   if (connections.length === 0) return null
   return (
@@ -163,6 +187,7 @@ function ConnectionListGroup({
           selected={selectedId === c.id}
           projectName={projects.find((p) => p.id === c.projectId)?.name}
           onSelect={() => onSelect(c.id)}
+          onExplore={savedIds.has(c.id) ? () => onExplore(c.id) : undefined}
         />
       ))}
     </div>
@@ -171,7 +196,10 @@ function ConnectionListGroup({
 
 export function Connections() {
   const projects = useApp((s) => s.projects)
+  const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
   const [connections, setConnections] = useState<DbConnection[]>([])
+  const [savedIds, setSavedIds] = useState<Set<string>>(new Set())
   const [selectedId, setSelectedId] = useState('')
   const [draft, setDraft] = useState<DbConnection | null>(null)
   const [showPw, setShowPw] = useState(false)
@@ -184,15 +212,26 @@ export function Connections() {
   const [listReady, setListReady] = useState(false)
 
   useEffect(() => {
+    const wanted = params.get('id')
     api.listConnections().then((list) => {
       setConnections(list)
-      if (list.length > 0) setSelectedId(list[0].id)
+      setSavedIds(new Set(list.map((c) => c.id)))
+      if (wanted && list.some((c) => c.id === wanted)) setSelectedId(wanted)
+      else if (list.length > 0) setSelectedId(list[0].id)
+      if (wanted) setParams({}, { replace: true })
     }).finally(() => setListReady(true))
     api.dockerStatus().then((st) => {
       if (st.running) api.dockerContainers().then(setContainers)
     })
-    return api.onConnectionsChanged(setConnections)
-  }, [])
+    return api.onConnectionsChanged((list) => {
+      setConnections(list)
+      setSavedIds(new Set(list.map((c) => c.id)))
+    })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  function openInExplorer(id: string) {
+    navigate(`/data?source=${encodeURIComponent(`conn:${id}`)}`)
+  }
 
   useEffect(() => {
     const conn = connections.find((c) => c.id === selectedId)
@@ -233,7 +272,11 @@ export function Connections() {
   async function save() {
     if (!draft) return
     const list = await api.saveConnection(draft)
-    setConnections(list)
+    // the browser preview's mock returns an empty list — keep the local list then
+    if (list.length) {
+      setConnections(list)
+      setSavedIds(new Set(list.map((c) => c.id)))
+    } else setSavedIds((s) => new Set([...s, draft.id]))
     setSavedMsg(true)
     setTimeout(() => setSavedMsg(false), 2000)
     notify('success', 'Connection saved', draft.name)
@@ -270,8 +313,10 @@ export function Connections() {
     if (!ok) return
     const name = draft.name
     const list = await api.removeConnection(draft.id)
-    setConnections(list)
-    setSelectedId(list[0]?.id ?? '')
+    const next = list.length || isElectron ? list : connections.filter((c) => c.id !== draft.id)
+    setConnections(next)
+    setSavedIds(new Set(next.map((c) => c.id)))
+    setSelectedId(next[0]?.id ?? '')
     notify('info', 'Connection deleted', name)
   }
 
@@ -283,18 +328,33 @@ export function Connections() {
     <div className="flex h-full flex-col">
       <header className="shrink-0 border-b border-edge px-6 py-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1">
-            <h2 className="text-2xl font-bold text-white">Connections</h2>
+          <div className="space-y-1.5">
+            <h2 className="flex items-center gap-2.5 text-2xl font-bold text-white">
+              <Plug size={22} className="text-accent" /> Connections
+              {!isElectron && (
+                <span className="net-chip border-amber-500/30 bg-amber-500/10 text-amber-400" title="Browser preview — changes are not saved">
+                  Preview data
+                </span>
+              )}
+            </h2>
             <p className="max-w-2xl text-sm leading-relaxed text-slate-500">
-              Store database credentials, verify connectivity, and write a connection string into a project env file.
+              Saved database credentials: verify connectivity, write the connection string into a project env file, or open the database in the Explorer.
             </p>
           </div>
-          <button
-            onClick={addNew}
-            className="flex shrink-0 items-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg hover:bg-cyan-300"
-          >
-            <Plus size={15} /> New connection
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              onClick={() => navigate('/data')}
+              className="flex items-center gap-2 rounded-lg border border-edge px-3.5 py-2.5 text-sm font-medium text-slate-300 hover:border-accent/50 hover:text-white"
+            >
+              <DatabaseZap size={15} /> Data Explorer
+            </button>
+            <button
+              onClick={addNew}
+              className="flex shrink-0 items-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg hover:bg-cyan-300"
+            >
+              <Plus size={15} /> New connection
+            </button>
+          </div>
         </div>
       </header>
 
@@ -337,6 +397,8 @@ export function Connections() {
                 projects={projects}
                 selectedId={selectedId}
                 onSelect={setSelectedId}
+                onExplore={openInExplorer}
+                savedIds={savedIds}
               />
               <ConnectionListGroup
                 title="Saved connections"
@@ -344,6 +406,8 @@ export function Connections() {
                 projects={projects}
                 selectedId={selectedId}
                 onSelect={setSelectedId}
+                onExplore={openInExplorer}
+                savedIds={savedIds}
               />
             </>
           )}
@@ -365,7 +429,7 @@ export function Connections() {
                     onClick={() => importFromContainer(c)}
                     className="flex items-center gap-2 rounded-lg border border-edge bg-panel2 px-3 py-2.5 text-left text-sm transition-colors hover:border-accent/40 hover:bg-panel"
                   >
-                    <EngineBadge kind={c.kind} />
+                    <EngineBadge kind={c.kind} size={22} />
                     <span className="min-w-0 flex-1 truncate font-medium text-slate-200">{c.name}</span>
                     <span className="shrink-0 text-xs text-slate-500">:{c.hostPort ?? '—'}</span>
                   </button>
@@ -658,12 +722,23 @@ export function Connections() {
                     >
                       <FileCog size={15} /> Apply to project
                     </button>
+                    <button
+                      onClick={() => openInExplorer(draft.id)}
+                      disabled={!savedIds.has(draft.id)}
+                      title={savedIds.has(draft.id) ? 'Browse and query this database in the Data Explorer' : 'Save the connection first'}
+                      className="flex items-center gap-2 rounded-lg border border-edge px-4 py-2.5 text-sm font-medium text-slate-200 hover:border-accent/50 disabled:opacity-40"
+                    >
+                      <DatabaseZap size={15} /> Open in Explorer
+                    </button>
                     {savedMsg && <span className="text-sm text-emerald-400">Saved.</span>}
                     <button
                       onClick={remove}
+                      title="Delete connection"
+                      aria-label="Delete connection"
                       className="ml-auto flex items-center gap-2 rounded-lg border border-edge px-3 py-2.5 text-sm text-slate-500 hover:border-rose-500/50 hover:text-rose-400"
                     >
-                      <Trash2 size={15} /> Delete
+                      <Trash2 size={15} />
+                      <span className="hidden xl:inline">Delete</span>
                     </button>
                   </div>
                 </div>

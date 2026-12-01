@@ -1,0 +1,4 @@
+@@nops
+ps: unrecognized option: w
+BusyBox v1.36.1 (2025-11-23 14:32:18 UTC) multi-call binary.
+

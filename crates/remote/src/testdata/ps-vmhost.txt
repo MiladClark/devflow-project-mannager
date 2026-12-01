@@ -1,0 +1,57 @@
+@@ps
+  PID USER                             %CPU %MEM   RSS COMMAND
+74679 root                              463  2.2 367072 next-build (v16.4.6)
+75411 root                              197  4.0 655908 /usr/local/bin/node /app/node_modules/.pnpm/typescript@5.9.3/node_modules/typescript/bin/tsc --project /app/tsconfig.json --noEmit --declarationMap false --emitDeclarationOnly false --tsBuildInfoFile /app/.next/cache/.tsbuildinfo
+74224 root                              103  2.1 344732 npm ci
+75950 root                              100  0.0  4036 ps -eww -o pid,user:32,pcpu,pmem,rss,args --sort=-pcpu
+75936 root                             38.8  0.0  1892 sh -s
+74848 root                              9.3  0.5 88264 node /app/.next/build/chunks/pool_entry-[turbopack-node]_transforms_webpack-loaders_ts_21971j8nic2qx._.js 40509
+75911 root                              8.3  0.0 11116 /usr/bin/containerd-shim-runc-v2 -namespace moby -id 4e7a2c147882080f4d2ff7eb46a5cfecc214b69ec7c7402b9445bdd2ba6f7d0d -address /run/containerd/containerd.sock
+   77 root                              6.9  0.5 85444 /usr/bin/containerd --config /etc/containerd/containerd.toml
+  125 root                              6.5  1.7 289408 /usr/local/bin/dockerd --config-file /run/config/docker/daemon.json
+74628 root                              6.0  0.8 132152 node /usr/local/bin/pnpm build
+   21 root                              3.3  1.1 186232 /initd services
+ 2409 root                              0.4  0.0 12848 /usr/bin/containerd-shim-runc-v2 -namespace moby -id a74134bee63b0c60f9d567071cc288320679da5987d6d7df322a7f9d90d0ff14 -address /run/containerd/containerd.sock
+52651 root                              0.4  0.0 12628 /usr/bin/containerd-shim-runc-v2 -namespace moby -id 83150ca277896067cca9c7749d4f8d5f9a57479c8d4b92757a340a60e312ce77 -address /run/containerd/containerd.sock
+  813 root                              0.3  0.0 13016 /usr/bin/containerd-shim-runc-v2 -namespace moby -id ae83861b22cda6229e2803654e4f4e1ece71d7e005e6c7bd451f7fa1a21cf525 -address /run/containerd/containerd.sock
+  520 root                              0.2  0.0 12860 /usr/bin/containerd-shim-runc-v2 -namespace moby -id 4fc53aa1394c4156592c178d786afdaa1007771a66579725172d3aa5232484d4 -address /run/containerd/containerd.sock
+75817 70                                0.1  0.1 16568 postgres: autoapp autoapp 172.23.0.1(50310) idle
+  567 root                              0.1  0.3 50844 /livekit-server --dev --bind 0.0.0.0
+74608 root                              0.1  0.0   928 /bin/sh -c DATABASE_URL=postgres://build:build@127.0.0.1:1/build pnpm build  && node scripts/build-cli.mjs
+74210 root                              0.0  0.0 14688 runc --log /var/lib/docker/buildkit/executor/runc-log.json --log-format json run --bundle /var/lib/docker/buildkit/executor/g84ythtwgojknrxzwhl5gsb91 --keep g84ythtwgojknrxzwhl5gsb91
+52674 70                                0.0  0.1 27636 postgres
+  519 root                              0.0  0.0 11800 /usr/bin/containerd-shim-runc-v2 -namespace moby -id 0dbb98d42947ba1f082a2fad4a8c06d887a642249d86119e0c9336eea1cf6ea6 -address /run/containerd/containerd.sock
+74594 root                              0.0  0.0 14452 runc --log /var/lib/docker/buildkit/executor/runc-log.json --log-format json run --bundle /var/lib/docker/buildkit/executor/d2mwuyqkw54mbgqxur99zksml --keep d2mwuyqkw54mbgqxur99zksml
+ 2433 70                                0.0  0.1 27420 postgres
+  835 70                                0.0  0.1 27360 postgres
+  568 70                                0.0  0.1 27720 postgres
+53008 70                                0.0  0.1 31180 postgres: checkpointer 
+    1 root                              0.0  0.3 59792 /initd
+53011 70                                0.0  0.0  9500 postgres: walwriter 
+   69 root                              0.0  0.2 40476 /usr/local/bin/containerd-stargz-grpc
+53009 70                                0.0  0.0  7920 postgres: background writer 
+ 2488 70                                0.0  0.0 10772 postgres: checkpointer 
+ 2492 70                                0.0  0.0  7996 postgres: autovacuum launcher 
+ 2491 70                                0.0  0.0  9508 postgres: walwriter 
+ 2489 70                                0.0  0.0  7192 postgres: background writer 
+  891 70                                0.0  0.0  6428 postgres: background writer 
+  757 70                                0.0  0.0  9308 postgres: walwriter 
+53012 70                                0.0  0.0  8188 postgres: autovacuum launcher 
+  685 70                                0.0  0.0  7056 postgres: background writer 
+  893 70                                0.0  0.0  9392 postgres: walwriter 
+  758 70                                0.0  0.0  8028 postgres: autovacuum launcher 
+  684 70                                0.0  0.0  9104 postgres: checkpointer 
+  894 70                                0.0  0.0  8064 postgres: autovacuum launcher 
+   71 100                               0.0  0.0  3960 /sbin/rpcbind -f
+   43 root                              0.0  0.0  2960 /bin/login -f
+  759 70                                0.0  0.0  7276 postgres: logical replication launcher 
+   70 root                              0.0  0.0  3028 /sbin/rpc.statd -d -F
+   60 root                              0.0  0.0  3496 -bash
+   42 root                              0.0  0.0  1648 /bin/sh /usr/bin/rungetty.sh
+   88 root                              0.0  0.0  2328 /usr/sbin/rpc.idmapd -f -p /run/rpc_pipefs
+  890 70                                0.0  0.0  7612 postgres: checkpointer 
+  895 70                                0.0  0.0  7372 postgres: logical replication launcher 
+ 2493 70                                0.0  0.0  7304 postgres: logical replication launcher 
+53013 70                                0.0  0.0  7520 postgres: logical replication launcher 
+66247 70                                0.0  0.0 12720 postgres: autoapp autoapp 172.23.0.1(53816) idle
+@@end

@@ -1,0 +1,282 @@
+@@up
+13531.52 211526.05
+@@stat
+cpu  225818 0 172250 21152608 11447 0 65731 0 0 0
+cpu0 15128 0 12452 1315038 892 0 34812 0 0 0
+cpu1 13331 0 8912 1325785 802 0 13642 0 0 0
+cpu2 15747 0 12803 1316906 1149 0 4606 0 0 0
+cpu3 12795 0 8970 1326512 742 0 3969 0 0 0
+cpu4 15854 0 12717 1317100 1228 0 1404 0 0 0
+cpu5 12406 0 8817 1327455 552 0 1714 0 0 0
+cpu6 15684 0 12811 1316979 870 0 765 0 0 0
+cpu7 12250 0 8614 1327453 446 0 965 0 0 0
+cpu8 15679 0 12488 1317267 677 0 614 0 0 0
+cpu9 13000 0 9420 1325591 406 0 724 0 0 0
+cpu10 15736 0 12491 1317644 1074 0 438 0 0 0
+cpu11 12170 0 8723 1328051 272 0 566 0 0 0
+cpu12 15512 0 12468 1318175 646 0 360 0 0 0
+cpu13 12789 0 8869 1327204 463 0 462 0 0 0
+cpu14 15424 0 12488 1318166 806 0 316 0 0 0
+cpu15 12307 0 9202 1327276 412 0 367 0 0 0
+@@net
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:    3500      44    0    0    0     0          0         0     3500      44    0    0    0     0       0          0
+services1: 277311706  398291    0    0    0     0          0         0 49889421  495030    0    0    0     0       0          0
+  eth0: 1160246946 1278698    0    0    0     0          0         0 314772802  931675    0    0    0     0       0          0
+br-ed6bf7254613:  684100    2847    0    0    0     0          0         0   898767    4244    0    2    0     0       0          0
+docker0: 22232330  233434    0    0    0     0          0         0 564329094  401856    0   92    0     0       0          0
+br-fe763d5c9b5e:       0       0    0    0    0     0          0         0        0       0    0    2    0     0       0          0
+br-1f3ec3e963e6:      84       3    0    0    0     0          0         0      826       7    0    2    0     0       0          0
+br-5cecfb7084c9: 2452069    4651    0    0    0     0          0         0  2261594    5339    0    2    0     0       0          0
+br-ccbd2289ce07:  404989    1859    0    0    0     0          0         0   622841    2306    0    2    0     0       0          0
+veth8660ae7:     126       3    0    0    0     0          0         0     1698      17    0    0    0     0       0          0
+veth50f9872: 2517183    4651    0    0    0     0          0         0  2262466    5349    0    0    0     0       0          0
+vetha194f62:  723958    2847    0    0    0     0          0         0   899639    4254    0    0    0     0       0          0
+vethd3c9caf:  431015    1859    0    0    0     0          0         0   623713    2316    0    0    0     0       0          0
+br-6f40e38ae270:  582901    2418    0    0    0     0          0         0   607652    3104    0    2    0     0       0          0
+vethe38d01b:  616753    2418    0    0    0     0          0         0   608594    3115    0    0    0     0       0          0
+veth666d6f2:   13506     170    0    0    0     0          0         0   284082     221    0    0    0     0       0          0
+veth72dc31c:    2083       8    0    0    0     0          0         0     1912      20    0    0    0     0       0          0
+veth080cf1a:      42       1    0    0    0     0          0         0      262       3    0    0    0     0       0          0
+@@loadavg
+4.94 3.27 1.68 2/588 79264
+@@meminfo
+MemTotal:       16334484 kB
+MemFree:         7509340 kB
+MemAvailable:   14604524 kB
+Buffers:          268520 kB
+Cached:          6625292 kB
+SwapCached:            0 kB
+Active:          2825644 kB
+Inactive:        4829904 kB
+Active(anon):      55500 kB
+Inactive(anon):   831472 kB
+Active(file):    2770144 kB
+Inactive(file):  3998432 kB
+Unevictable:           0 kB
+Mlocked:               0 kB
+SwapTotal:       4194304 kB
+SwapFree:        4194304 kB
+Dirty:               132 kB
+Writeback:             0 kB
+AnonPages:        762260 kB
+Mapped:           530740 kB
+Shmem:            125256 kB
+KReclaimable:     575496 kB
+Slab:             730580 kB
+SReclaimable:     575496 kB
+SUnreclaim:       155084 kB
+KernelStack:        9744 kB
+PageTables:        18244 kB
+SecPageTables:         0 kB
+NFS_Unstable:          0 kB
+Bounce:                0 kB
+WritebackTmp:          0 kB
+CommitLimit:    12361544 kB
+Committed_AS:    4492972 kB
+VmallocTotal:   34359738367 kB
+VmallocUsed:       40556 kB
+VmallocChunk:          0 kB
+Percpu:             7616 kB
+HardwareCorrupted:     0 kB
+AnonHugePages:         0 kB
+ShmemHugePages:        0 kB
+ShmemPmdMapped:        0 kB
+FileHugePages:    479232 kB
+FilePmdMapped:         0 kB
+Unaccepted:            0 kB
+Balloon:               0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+HugePages_Rsvd:        0
+HugePages_Surp:        0
+Hugepagesize:       2048 kB
+Hugetlb:               0 kB
+DirectMap4k:       56320 kB
+DirectMap2M:     6193152 kB
+DirectMap1G:    19922944 kB
+@@mounts
+/dev/sde /parent-distro ext4
+rootfs /parent-distro/init rootfs
+none /parent-distro/dev devtmpfs
+devpts /parent-distro/dev/pts devpts
+none /parent-distro/dev/shm tmpfs
+sysfs /parent-distro/sys sysfs
+cgroup2 /parent-distro/sys/fs/cgroup cgroup2
+proc /parent-distro/proc proc
+binfmt_misc /parent-distro/proc/sys/fs/binfmt_misc binfmt_misc
+none /parent-distro/run tmpfs
+none /parent-distro/run/lock tmpfs
+none /parent-distro/run/shm tmpfs
+none /parent-distro/run/user tmpfs
+drivers /parent-distro/usr/lib/wsl/drivers 9p
+none /parent-distro/usr/lib/wsl/lib overlay
+none /parent-distro/mnt/host/wsl tmpfs
+none /parent-distro/mnt/host/wsl/docker-desktop/shared-sockets/guest-services tmpfs
+none /parent-distro/mnt/host/wsl/docker-desktop/shared-sockets/host-services tmpfs
+/dev/loop0 /parent-distro/mnt/host/wsl/docker-desktop/cli-tools iso9660
+none /parent-distro/mnt/host/wslg tmpfs
+/dev/sde /parent-distro/mnt/host/wslg/distro ext4
+none /parent-distro/mnt/host/wslg/versions.txt overlay
+none /parent-distro/mnt/host/wslg/doc overlay
+none /parent-distro/tmp/.X11-unix tmpfs
+none /parent-distro/lib/modules/6.18.33.2-microsoft-standard-WSL2 overlay
+C:\134 /parent-distro/mnt/host/c 9p
+D:\134 /parent-distro/mnt/host/d 9p
+/dev/sdd /parent-distro/mnt/docker-desktop-disk ext4
+/dev/loop1 /parent-distro/tmp/docker-desktop-root-ro iso9660
+overlay / overlay
+/dev/sde /mnt ext4
+none /mnt/host/wsl tmpfs
+none /mnt/host/wsl/docker-desktop/shared-sockets/guest-services tmpfs
+none /mnt/host/wsl/docker-desktop/shared-sockets/host-services tmpfs
+/dev/loop0 /mnt/host/wsl/docker-desktop/cli-tools iso9660
+none /mnt/host/wslg tmpfs
+/dev/sde /mnt/host/wslg/distro ext4
+none /mnt/host/wslg/versions.txt overlay
+none /mnt/host/wslg/doc overlay
+C:\134 /mnt/host/c 9p
+D:\134 /mnt/host/d 9p
+/dev/sdd /mnt/docker-desktop-disk ext4
+tmpfs /run tmpfs
+/dev/sde /run/desktop/mnt ext4
+none /run/desktop/mnt/host/wsl tmpfs
+none /run/desktop/mnt/host/wsl/docker-desktop/shared-sockets/guest-services tmpfs
+none /run/desktop/mnt/host/wsl/docker-desktop/shared-sockets/host-services tmpfs
+/dev/loop0 /run/desktop/mnt/host/wsl/docker-desktop/cli-tools iso9660
+none /run/desktop/mnt/host/wslg tmpfs
+/dev/sde /run/desktop/mnt/host/wslg/distro ext4
+none /run/desktop/mnt/host/wslg/versions.txt overlay
+none /run/desktop/mnt/host/wslg/doc overlay
+C:\134 /run/desktop/mnt/host/c 9p
+D:\134 /run/desktop/mnt/host/d 9p
+/dev/sdd /run/desktop/mnt/docker-desktop-disk ext4
+tmpfs /run/shm tmpfs
+none /run/guest-services tmpfs
+none /run/host-services tmpfs
+none /run/telemetry tmpfs
+tmpfs /var tmpfs
+/dev/sdd /var/lib ext4
+none /dev devtmpfs
+devpts /dev/pts devpts
+none /dev/shm tmpfs
+/dev/sde /usr/lib/wsl ext4
+drivers /usr/lib/wsl/drivers 9p
+none /usr/lib/wsl/lib overlay
+/dev/sde /usr/lib/modules ext4
+none /usr/lib/modules/6.18.33.2-microsoft-standard-WSL2 overlay
+/dev/sde /parent-distro/mnt ext4
+none /parent-distro/mnt/host/wsl tmpfs
+none /parent-distro/mnt/host/wsl/docker-desktop/shared-sockets/guest-services tmpfs
+none /parent-distro/mnt/host/wsl/docker-desktop/shared-sockets/host-services tmpfs
+/dev/loop0 /parent-distro/mnt/host/wsl/docker-desktop/cli-tools iso9660
+none /parent-distro/mnt/host/wslg tmpfs
+/dev/sde /parent-distro/mnt/host/wslg/distro ext4
+none /parent-distro/mnt/host/wslg/versions.txt overlay
+none /parent-distro/mnt/host/wslg/doc overlay
+C:\134 /parent-distro/mnt/host/c 9p
+D:\134 /parent-distro/mnt/host/d 9p
+/dev/sdd /parent-distro/mnt/docker-desktop-disk ext4
+proc /proc proc
+tmpfs /host_mnt tmpfs
+tmpfs /tmp tmpfs
+sysfs /sys sysfs
+securityfs /sys/kernel/security securityfs
+debugfs /sys/kernel/debug debugfs
+configfs /sys/kernel/config configfs
+fusectl /sys/fs/fuse/connections fusectl
+none /sys/fs/pstore pstore
+bpffs /sys/fs/bpf bpf
+cgroup2 /sys/fs/cgroup cgroup2
+nsfs /run/netns/services nsfs
+binfmt_misc /proc/sys/fs/binfmt_misc binfmt_misc
+rawBridge /run/jfs fuse.rawBridge
+rpc_pipefs /run/rpc_pipefs rpc_pipefs
+tracefs /sys/kernel/debug/tracing tracefs
+overlay /var/lib/docker/rootfs/overlayfs/4fc53aa1394c4156592c178d786afdaa1007771a66579725172d3aa5232484d4 overlay
+overlay /run/desktop/mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/4fc53aa1394c4156592c178d786afdaa1007771a66579725172d3aa5232484d4 overlay
+overlay /mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/4fc53aa1394c4156592c178d786afdaa1007771a66579725172d3aa5232484d4 overlay
+overlay /parent-distro/mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/4fc53aa1394c4156592c178d786afdaa1007771a66579725172d3aa5232484d4 overlay
+overlay /var/lib/docker/rootfs/overlayfs/0dbb98d42947ba1f082a2fad4a8c06d887a642249d86119e0c9336eea1cf6ea6 overlay
+overlay /run/desktop/mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/0dbb98d42947ba1f082a2fad4a8c06d887a642249d86119e0c9336eea1cf6ea6 overlay
+overlay /mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/0dbb98d42947ba1f082a2fad4a8c06d887a642249d86119e0c9336eea1cf6ea6 overlay
+overlay /parent-distro/mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/0dbb98d42947ba1f082a2fad4a8c06d887a642249d86119e0c9336eea1cf6ea6 overlay
+nsfs /run/docker/netns/f81252c9a780 nsfs
+nsfs /run/docker/netns/c58e6c6a0c90 nsfs
+overlay /var/lib/docker/rootfs/overlayfs/ae83861b22cda6229e2803654e4f4e1ece71d7e005e6c7bd451f7fa1a21cf525 overlay
+overlay /run/desktop/mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/ae83861b22cda6229e2803654e4f4e1ece71d7e005e6c7bd451f7fa1a21cf525 overlay
+overlay /mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/ae83861b22cda6229e2803654e4f4e1ece71d7e005e6c7bd451f7fa1a21cf525 overlay
+overlay /parent-distro/mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/ae83861b22cda6229e2803654e4f4e1ece71d7e005e6c7bd451f7fa1a21cf525 overlay
+nsfs /run/docker/netns/8cf79be82a62 nsfs
+overlay /var/lib/docker/rootfs/overlayfs/a74134bee63b0c60f9d567071cc288320679da5987d6d7df322a7f9d90d0ff14 overlay
+overlay /run/desktop/mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/a74134bee63b0c60f9d567071cc288320679da5987d6d7df322a7f9d90d0ff14 overlay
+overlay /mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/a74134bee63b0c60f9d567071cc288320679da5987d6d7df322a7f9d90d0ff14 overlay
+overlay /parent-distro/mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/a74134bee63b0c60f9d567071cc288320679da5987d6d7df322a7f9d90d0ff14 overlay
+nsfs /run/docker/netns/2e76881aad6b nsfs
+overlay /var/lib/docker/rootfs/overlayfs/83150ca277896067cca9c7749d4f8d5f9a57479c8d4b92757a340a60e312ce77 overlay
+overlay /run/desktop/mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/83150ca277896067cca9c7749d4f8d5f9a57479c8d4b92757a340a60e312ce77 overlay
+overlay /mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/83150ca277896067cca9c7749d4f8d5f9a57479c8d4b92757a340a60e312ce77 overlay
+overlay /parent-distro/mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/83150ca277896067cca9c7749d4f8d5f9a57479c8d4b92757a340a60e312ce77 overlay
+nsfs /run/docker/netns/280c4f37cfe5 nsfs
+overlay /var/lib/docker/buildkit/containerd-overlayfs/cachemounts/buildkit1790627558 overlay
+overlay /run/desktop/mnt/docker-desktop-disk/data/docker/buildkit/containerd-overlayfs/cachemounts/buildkit1790627558 overlay
+overlay /mnt/docker-desktop-disk/data/docker/buildkit/containerd-overlayfs/cachemounts/buildkit1790627558 overlay
+overlay /parent-distro/mnt/docker-desktop-disk/data/docker/buildkit/containerd-overlayfs/cachemounts/buildkit1790627558 overlay
+overlay /var/lib/docker/buildkit/executor/vr7ihlkrtxoy7j6g71igc3rqg/rootfs overlay
+overlay /run/desktop/mnt/docker-desktop-disk/data/docker/buildkit/executor/vr7ihlkrtxoy7j6g71igc3rqg/rootfs overlay
+overlay /mnt/docker-desktop-disk/data/docker/buildkit/executor/vr7ihlkrtxoy7j6g71igc3rqg/rootfs overlay
+overlay /parent-distro/mnt/docker-desktop-disk/data/docker/buildkit/executor/vr7ihlkrtxoy7j6g71igc3rqg/rootfs overlay
+nsfs /run/docker/netns/d72886f26845 nsfs
+overlay /var/lib/docker/buildkit/containerd-overlayfs/cachemounts/buildkit2476762078 overlay
+overlay /run/desktop/mnt/docker-desktop-disk/data/docker/buildkit/containerd-overlayfs/cachemounts/buildkit2476762078 overlay
+overlay /mnt/docker-desktop-disk/data/docker/buildkit/containerd-overlayfs/cachemounts/buildkit2476762078 overlay
+overlay /parent-distro/mnt/docker-desktop-disk/data/docker/buildkit/containerd-overlayfs/cachemounts/buildkit2476762078 overlay
+overlay /var/lib/docker/buildkit/executor/hrb3eyj1pzkcm3xksxeqolui7/rootfs overlay
+overlay /run/desktop/mnt/docker-desktop-disk/data/docker/buildkit/executor/hrb3eyj1pzkcm3xksxeqolui7/rootfs overlay
+overlay /mnt/docker-desktop-disk/data/docker/buildkit/executor/hrb3eyj1pzkcm3xksxeqolui7/rootfs overlay
+overlay /parent-distro/mnt/docker-desktop-disk/data/docker/buildkit/executor/hrb3eyj1pzkcm3xksxeqolui7/rootfs overlay
+nsfs /run/docker/netns/8384c9aec09a nsfs
+overlay /var/lib/docker/rootfs/overlayfs/b35cc70ee84f7ee616eb16c3761872d5b1004e2ab7604d3db99925fac53d05e8 overlay
+overlay /run/desktop/mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/b35cc70ee84f7ee616eb16c3761872d5b1004e2ab7604d3db99925fac53d05e8 overlay
+overlay /mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/b35cc70ee84f7ee616eb16c3761872d5b1004e2ab7604d3db99925fac53d05e8 overlay
+overlay /parent-distro/mnt/docker-desktop-disk/data/docker/rootfs/overlayfs/b35cc70ee84f7ee616eb16c3761872d5b1004e2ab7604d3db99925fac53d05e8 overlay
+nsfs /run/docker/netns/dd944d81b624 nsfs
+@@df
+Filesystem          1-blocks         Used    Available Capacity Mounted on
+/dev/sde           133223424     66386944     56454144      55% /parent-distro
+rootfs            8357359616      2838528   8354521088       1% /parent-distro/init
+none              8357359616            0   8357359616       0% /dev
+none              8363253760            0   8363253760       0% /dev/shm
+none              8363253760       512000   8362741760       1% /parent-distro/run
+none              8363253760            0   8363253760       0% /parent-distro/run/lock
+none              8363253760            0   8363253760       0% /parent-distro/run/user
+drivers         380538712064 228537131008 152001581056      61% /usr/lib/wsl/drivers
+none              8363253760            0   8363253760       0% /usr/lib/wsl/lib
+none              8363253760     23633920   8339619840       1% /mnt/host/wsl
+/dev/loop0         818053120    818053120            0     100% /mnt/host/wsl/docker-desktop/cli-tools
+none              8363253760        36864   8363216896       1% /mnt/host/wslg
+none              8363253760        81920   8363171840       1% /mnt/host/wslg/versions.txt
+none              8363253760        81920   8363171840       1% /mnt/host/wslg/doc
+none              8363253760            0   8363253760       0% /usr/lib/modules/6.18.33.2-microsoft-standard-WSL2
+C:\             380538712064 228537131008 152001581056      61% /mnt/host/c
+D:\             641727459328  82731814912 558995644416      13% /mnt/host/d
+/dev/sdd       1081101176832  45741481984 980367339520       5% /mnt/docker-desktop-disk
+/dev/loop1         783478784    783478784            0     100% /parent-distro/tmp/docker-desktop-root-ro
+overlay           8363253760       512000   8362741760       1% /
+tmpfs             1672654848       520192   1672134656       1% /run
+tmpfs             8363253760            0   8363253760       0% /run/shm
+tmpfs             8363257856        16384   8363241472       1% /var
+tmpfs             1672654848            0   1672654848       0% /host_mnt
+tmpfs             1672654848            0   1672654848       0% /tmp
+overlay        1081101176832  45741481984 980367339520       5% /var/lib/docker/rootfs/overlayfs/4fc53aa1394c4156592c178d786afdaa1007771a66579725172d3aa5232484d4
+overlay        1081101176832  45741481984 980367339520       5% /var/lib/docker/rootfs/overlayfs/0dbb98d42947ba1f082a2fad4a8c06d887a642249d86119e0c9336eea1cf6ea6
+overlay        1081101176832  45741481984 980367339520       5% /var/lib/docker/rootfs/overlayfs/ae83861b22cda6229e2803654e4f4e1ece71d7e005e6c7bd451f7fa1a21cf525
+overlay        1081101176832  45741481984 980367339520       5% /var/lib/docker/rootfs/overlayfs/a74134bee63b0c60f9d567071cc288320679da5987d6d7df322a7f9d90d0ff14
+overlay        1081101176832  45741481984 980367339520       5% /var/lib/docker/rootfs/overlayfs/83150ca277896067cca9c7749d4f8d5f9a57479c8d4b92757a340a60e312ce77
+overlay        1081101176832  45741481984 980367339520       5% /var/lib/docker/buildkit/executor/vr7ihlkrtxoy7j6g71igc3rqg/rootfs
+overlay        1081101176832  45741481984 980367339520       5% /var/lib/docker/buildkit/executor/hrb3eyj1pzkcm3xksxeqolui7/rootfs
+overlay        1081101176832  45741481984 980367339520       5% /var/lib/docker/rootfs/overlayfs/b35cc70ee84f7ee616eb16c3761872d5b1004e2ab7604d3db99925fac53d05e8
+@@procs
+50
+@@end

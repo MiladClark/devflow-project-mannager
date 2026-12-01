@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { X, Keyboard } from 'lucide-react'
-import { PAGES } from '../lib/nav'
+import { PAGES, pageTitle } from '../lib/nav'
 
 const GENERAL: [string, string][] = [
   ['/', 'Focus search bar'],
@@ -41,7 +41,7 @@ export function ShortcutHelp({ open, onClose }: { open: boolean; onClose: () => 
           <div className="my-2 border-t border-edge" />
           {PAGES.slice(0, 9).map((p, i) => (
             <div key={p.to} className="flex items-center justify-between text-sm">
-              <span className="text-slate-400">Go to {p.label}</span>
+              <span className="text-slate-400">Go to {pageTitle(p)}</span>
               <kbd className="rounded-md border border-edge bg-bg px-2 py-0.5 font-mono text-xs text-slate-300">
                 Ctrl + {i + 1}
               </kbd>

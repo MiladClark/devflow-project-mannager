@@ -1,0 +1,142 @@
+@@up0
+13528.65 211490.70
+@@stat0
+cpu  225322 0 171904 21149072 11328 0 65612 0 0 0
+cpu0 15099 0 12431 1314824 881 0 34780 0 0 0
+cpu1 13306 0 8893 1325554 792 0 13603 0 0 0
+cpu2 15722 0 12782 1316695 1127 0 4599 0 0 0
+cpu3 12777 0 8955 1326268 739 0 3958 0 0 0
+cpu4 15821 0 12685 1316886 1224 0 1400 0 0 0
+cpu5 12366 0 8786 1327244 548 0 1710 0 0 0
+cpu6 15624 0 12786 1316789 863 0 761 0 0 0
+cpu7 12190 0 8592 1327257 443 0 961 0 0 0
+cpu8 15646 0 12462 1317051 672 0 610 0 0 0
+cpu9 12948 0 9390 1325399 399 0 722 0 0 0
+cpu10 15713 0 12474 1317407 1070 0 438 0 0 0
+cpu11 12155 0 8711 1327801 268 0 562 0 0 0
+cpu12 15492 0 12444 1317963 628 0 360 0 0 0
+cpu13 12767 0 8851 1326961 459 0 460 0 0 0
+cpu14 15401 0 12466 1317939 799 0 316 0 0 0
+cpu15 12289 0 9190 1327025 410 0 366 0 0 0
+@@net0
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth0:     302       3    0    0    0     0          0         0       42       1    0    0    0     0       0          0
+@@up
+13529.15 211497.82
+@@stat
+cpu  225341 0 171929 21149784 11373 0 65625 0 0 0
+cpu0 15100 0 12431 1314864 888 0 34789 0 0 0
+cpu1 13306 0 8893 1325596 799 0 13606 0 0 0
+cpu2 15724 0 12783 1316730 1137 0 4599 0 0 0
+cpu3 12777 0 8955 1326318 739 0 3958 0 0 0
+cpu4 15822 0 12686 1316934 1224 0 1400 0 0 0
+cpu5 12372 0 8791 1327284 548 0 1710 0 0 0
+cpu6 15624 0 12787 1316838 863 0 761 0 0 0
+cpu7 12190 0 8592 1327306 443 0 961 0 0 0
+cpu8 15649 0 12466 1317095 672 0 610 0 0 0
+cpu9 12949 0 9392 1325443 403 0 722 0 0 0
+cpu10 15713 0 12474 1317457 1070 0 438 0 0 0
+cpu11 12155 0 8711 1327848 270 0 562 0 0 0
+cpu12 15495 0 12452 1317991 639 0 360 0 0 0
+cpu13 12769 0 8852 1327009 460 0 460 0 0 0
+cpu14 15401 0 12466 1317988 799 0 316 0 0 0
+cpu15 12289 0 9190 1327075 410 0 366 0 0 0
+@@net
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth0:     302       3    0    0    0     0          0         0       42       1    0    0    0     0       0          0
+@@loadavg
+5.29 3.31 1.68 2/537 16
+@@meminfo
+MemTotal:       16334484 kB
+MemFree:         7646576 kB
+MemAvailable:   14740224 kB
+Buffers:          268036 kB
+Cached:          6625048 kB
+SwapCached:            0 kB
+Active:          2824424 kB
+Inactive:        4693828 kB
+Active(anon):      55520 kB
+Inactive(anon):   694876 kB
+Active(file):    2768904 kB
+Inactive(file):  3998952 kB
+Unevictable:           0 kB
+Mlocked:               0 kB
+SwapTotal:       4194304 kB
+SwapFree:        4194304 kB
+Dirty:                 0 kB
+Writeback:            32 kB
+AnonPages:        625444 kB
+Mapped:           447164 kB
+Shmem:            125228 kB
+KReclaimable:     574680 kB
+Slab:             729068 kB
+SReclaimable:     574680 kB
+SUnreclaim:       154388 kB
+KernelStack:        8784 kB
+PageTables:        11868 kB
+SecPageTables:         0 kB
+NFS_Unstable:          0 kB
+Bounce:                0 kB
+WritebackTmp:          0 kB
+CommitLimit:    12361544 kB
+Committed_AS:    3808996 kB
+VmallocTotal:   34359738367 kB
+VmallocUsed:       39672 kB
+VmallocChunk:          0 kB
+Percpu:             7616 kB
+HardwareCorrupted:     0 kB
+AnonHugePages:         0 kB
+ShmemHugePages:        0 kB
+ShmemPmdMapped:        0 kB
+FileHugePages:    479232 kB
+FilePmdMapped:         0 kB
+Unaccepted:            0 kB
+Balloon:               0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+HugePages_Rsvd:        0
+HugePages_Surp:        0
+Hugepagesize:       2048 kB
+Hugetlb:               0 kB
+DirectMap4k:       56320 kB
+DirectMap2M:     6193152 kB
+DirectMap1G:    19922944 kB
+@@mounts
+overlay / overlay
+proc /proc proc
+tmpfs /dev tmpfs
+devpts /dev/pts devpts
+sysfs /sys sysfs
+cgroup /sys/fs/cgroup cgroup2
+mqueue /dev/mqueue mqueue
+shm /dev/shm tmpfs
+/dev/sdd /etc/resolv.conf ext4
+/dev/sdd /etc/hostname ext4
+/dev/sdd /etc/hosts ext4
+proc /proc/bus proc
+proc /proc/fs proc
+proc /proc/irq proc
+proc /proc/sys proc
+proc /proc/sysrq-trigger proc
+tmpfs /proc/acpi tmpfs
+tmpfs /proc/interrupts tmpfs
+tmpfs /proc/kcore tmpfs
+tmpfs /proc/keys tmpfs
+tmpfs /proc/latency_stats tmpfs
+tmpfs /proc/scsi tmpfs
+tmpfs /proc/timer_list tmpfs
+tmpfs /sys/firmware tmpfs
+@@df
+Filesystem          1-blocks        Used    Available Capacity Mounted on
+overlay        1081101176832 45741289472 980367532032       5% /
+tmpfs               67108864           0     67108864       0% /dev
+shm                 67108864           0     67108864       0% /dev/shm
+/dev/sdd       1081101176832 45741289472 980367532032       5% /etc/hosts
+tmpfs                   4096           0         4096       0% /proc/acpi
+@@procs
+1
+@@end

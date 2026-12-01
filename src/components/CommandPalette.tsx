@@ -22,7 +22,7 @@ import { useApp } from '../state/store'
 import { useGuestLock } from '../lib/guest'
 import { useBuildNavigation } from '../lib/buildNav'
 import { api } from '../lib/ipc'
-import { PAGES } from '../lib/nav'
+import { SEARCHABLE_PAGES, pageTitle } from '../lib/nav'
 import { THEMES, getThemeChoice, setThemeChoice } from '../lib/theme'
 import { openShortcutHelp } from '../lib/app-events'
 
@@ -31,6 +31,8 @@ interface Command {
   group: 'Actions' | 'Projects' | 'Pages' | 'Theme'
   label: string
   hint?: string
+  /** extra search terms (not displayed) */
+  keywords?: string
   icon: React.ReactNode
   perform: () => void | Promise<unknown>
 }
@@ -160,12 +162,13 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         perform: () => navigate(`/projects/${p.id}`),
       })
     }
-    for (const pg of PAGES) {
+    for (const pg of SEARCHABLE_PAGES) {
       const Icon = pg.icon
       cmds.push({
         key: `page-${pg.to}`,
         group: 'Pages',
-        label: `Go to ${pg.label}`,
+        label: `Go to ${pageTitle(pg)}`,
+        keywords: pg.keywords,
         icon: <Icon size={14} />,
         perform: () => navigate(pg.to),
       })
@@ -201,7 +204,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   const q = query.trim().toLowerCase()
   const hits = useMemo(() => {
-    const list = q ? commands.filter((c) => c.label.toLowerCase().includes(q)) : commands
+    const list = q ? commands.filter((c) => `${c.label} ${c.keywords ?? ''}`.toLowerCase().includes(q)) : commands
     return list.slice(0, 14)
   }, [commands, q])
 

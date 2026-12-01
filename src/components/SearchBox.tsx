@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Search, Wrench, CornerDownLeft, X } from 'lucide-react'
 import { useApp } from '../state/store'
 import { TOOLS } from '../shared/tools'
-import { PAGES } from '../lib/nav'
+import { PAGES, SEARCHABLE_PAGES, pageTitle } from '../lib/nav'
 import { useGuestLock } from '../lib/guest'
 import { FrameworkIcon } from './FrameworkIcon'
 import { FloatingPortal, useAnchoredStyle } from './Floating'
@@ -59,7 +59,7 @@ export function SearchBox({ className }: { className?: string }) {
     }
     for (const pg of PAGES.slice(0, 5)) {
       const Icon = pg.icon
-      out.push({ key: `pg-${pg.to}`, group: 'Pages', label: pg.label, to: pg.to, icon: <Icon size={15} /> })
+      out.push({ key: `pg-${pg.to}`, group: 'Pages', label: pageTitle(pg), to: pg.to, icon: <Icon size={15} /> })
     }
     return out
   }, [projects])
@@ -79,10 +79,10 @@ export function SearchBox({ className }: { className?: string }) {
         })
       }
     }
-    for (const pg of PAGES) {
-      if (pg.label.toLowerCase().includes(q)) {
+    for (const pg of SEARCHABLE_PAGES) {
+      if (`${pg.label} ${pageTitle(pg)} ${pg.keywords ?? ''}`.toLowerCase().includes(q)) {
         const Icon = pg.icon
-        out.push({ key: `pg-${pg.to}`, group: 'Pages', label: pg.label, to: pg.to, icon: <Icon size={15} /> })
+        out.push({ key: `pg-${pg.to}`, group: 'Pages', label: pageTitle(pg), to: pg.to, icon: <Icon size={15} /> })
       }
     }
     for (const t of TOOLS) {

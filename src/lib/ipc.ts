@@ -57,10 +57,13 @@ import type {
   BuildEligibility,
 } from '../shared/types'
 import type { NetworkApi } from '../shared/network'
+import type { DataApi } from '../shared/data'
+import type { RemoteApi } from '../shared/remote'
 import { createNetworkMock } from './net-mock'
+import { attachDataMock } from './data-mock'
 
-/** window.api — the desktop backend surface (network control lives in NetworkApi). */
-export interface Api extends NetworkApi {
+/** window.api — the desktop backend surface (network control lives in NetworkApi, the Data workspace in DataApi, SSH hosts in RemoteApi). */
+export interface Api extends NetworkApi, DataApi, RemoteApi {
   listProjects(): Promise<Project[]>
   importProject(): Promise<{ ok: boolean; project?: Project; error?: string }>
   removeProject(id: string): Promise<boolean>
@@ -266,7 +269,14 @@ let MOCK_SETTINGS: AppSettings = {
   localDomainsEnabled: false,
   localDomainSuffix: 'test',
   proxyAutoStart: true,
-  onboardingComplete: false,
+  // browser preview: localStorage['devflow-mock-onboarding'] = 'done' skips the first-run wizard
+  onboardingComplete: (() => {
+    try {
+      return localStorage.getItem('devflow-mock-onboarding') === 'done'
+    } catch {
+      return false
+    }
+  })(),
 }
 
 const mockLicenseBase: LicenseState = {
@@ -350,7 +360,7 @@ function createMockApi(): Api {
     'mock-2': { status: 'stopped' },
   }
   const noopUnsub = () => {}
-  return {
+  const base: Omit<Api, keyof DataApi | keyof RemoteApi> = {
     listProjects: async () => projects,
     importProject: async () => ({ ok: false, error: 'Not available in browser preview' }),
     removeProject: async () => true,
@@ -736,6 +746,8 @@ function createMockApi(): Api {
     // network control — simulated adapters, apps, rules and engine states
     ...createNetworkMock(),
   }
+  // Data workspace — simulated sources, databases, Docker engine and shells
+  return attachDataMock(base)
 }
 
 /** Derives a plausible eligibility badge from the mock project list, for browser-preview UI checks. */

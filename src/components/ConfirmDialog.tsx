@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { AlertTriangle, Trash2, X } from 'lucide-react'
 import { useConfirmStore } from '../state/confirm'
 
@@ -27,6 +27,18 @@ export function ConfirmDialog() {
   const open = useConfirmStore((s) => s.open)
   const request = useConfirmStore((s) => s.request)
   const answer = useConfirmStore((s) => s.answer)
+  const panelRef = useRef<HTMLDivElement>(null)
+
+  // focus the default button, and give focus back where it was (the row / menu trigger) on close.
+  // A layout effect without autoFocus: autoFocus would already have moved focus before we could read it.
+  useLayoutEffect(() => {
+    if (!open) return
+    const prev = document.activeElement as HTMLElement | null
+    panelRef.current?.querySelector<HTMLElement>('[data-confirm-default]')?.focus()
+    return () => {
+      if (prev && prev !== document.body && document.contains(prev) && typeof prev.focus === 'function') prev.focus({ preventScroll: true })
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -34,6 +46,13 @@ export function ConfirmDialog() {
       if (e.key === 'Escape') {
         e.preventDefault()
         answer(false)
+      } else if (e.key === 'Tab') {
+        // focus trap: Tab / Shift+Tab stay inside the prompt
+        const items = Array.from(panelRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? [])
+        if (!items.length) return
+        const i = items.indexOf(document.activeElement as HTMLElement)
+        e.preventDefault()
+        items[i === -1 ? 0 : (i + (e.shiftKey ? -1 : 1) + items.length) % items.length].focus()
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -45,6 +64,9 @@ export function ConfirmDialog() {
   const variant = request.variant ?? 'default'
   const styles = variantStyles[variant]
   const Icon = styles.icon
+  // destructive / risky prompts start on Cancel — an Enter that is still held (or pressed twice) from
+  // the menu that opened the prompt must not confirm a removal, prune or stop
+  const safeDefault = variant === 'danger' || variant === 'warning'
 
   return (
     <div className="fixed inset-0 z-[95] flex items-center justify-center p-4" role="presentation">
@@ -52,6 +74,7 @@ export function ConfirmDialog() {
           dialog's backdrop root and its glass could not blur the page */}
       <div className="app-scrim absolute inset-0" onMouseDown={() => answer(false)} aria-hidden />
       <div
+        ref={panelRef}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="confirm-title"
@@ -83,6 +106,7 @@ export function ConfirmDialog() {
         <div className="flex flex-wrap justify-end gap-2">
           <button
             type="button"
+            data-confirm-default={safeDefault || undefined}
             onClick={() => answer(false)}
             className="rounded-lg border border-edge px-4 py-2.5 text-sm font-medium text-slate-300 hover:bg-panel2"
           >
@@ -90,7 +114,7 @@ export function ConfirmDialog() {
           </button>
           <button
             type="button"
-            autoFocus
+            data-confirm-default={!safeDefault || undefined}
             onClick={() => answer(true)}
             className={`rounded-lg px-4 py-2.5 text-sm font-semibold ${styles.confirm}`}
           >

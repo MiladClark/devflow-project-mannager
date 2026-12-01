@@ -15,3 +15,24 @@ export function setSidebarPinned(pinned: boolean) {
     /* ignore */
   }
 }
+
+const OPEN_KEY = 'devflow-sidebar-open-items'
+
+/** Parent nav items the user expanded (by navItemId). */
+export function getOpenNavItems(): string[] {
+  try {
+    const raw = localStorage.getItem(OPEN_KEY)
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+export function setOpenNavItems(ids: string[]) {
+  try {
+    localStorage.setItem(OPEN_KEY, JSON.stringify(ids))
+  } catch {
+    /* ignore */
+  }
+}

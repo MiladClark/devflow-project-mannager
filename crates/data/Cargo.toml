@@ -1,0 +1,33 @@
+[package]
+name = "devflow-data"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+devflow-core.workspace = true
+devflow-sys.workspace = true
+devflow-remote.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+log.workspace = true
+futures.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+dirs.workspace = true
+hex.workspace = true
+base64.workspace = true
+chrono.workspace = true
+sha1.workspace = true
+tokio-postgres.workspace = true
+postgres-protocol.workspace = true
+fallible-iterator.workspace = true
+tokio-postgres-rustls.workspace = true
+rustls.workspace = true
+mysql_async.workspace = true
+rusqlite.workspace = true
+mongodb.workspace = true
+redis.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true

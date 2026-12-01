@@ -65,6 +65,9 @@ async fn shutdown_all() {
         devflow_projects::shutdown().await;
         devflow_account::shutdown().await;
         devflow_net::shutdown().await;
+        devflow_data::shutdown().await;
+        devflow_docker::shutdown().await;
+        devflow_remote::shutdown().await;
         devflow_sys::shutdown().await;
     })
     .await;
@@ -78,6 +81,9 @@ fn register_all() {
     devflow_build::register();
     devflow_account::register();
     devflow_net::register();
+    devflow_data::register();
+    devflow_docker::register();
+    devflow_remote::register();
     register_shell_handlers();
 }
 
@@ -238,6 +244,9 @@ fn main() {
                 devflow_scaffold::start().await;
                 devflow_build::start().await;
                 devflow_net::start().await;
+                devflow_data::start().await;
+                devflow_docker::start().await;
+                devflow_remote::start().await;
             });
             Ok(())
         })

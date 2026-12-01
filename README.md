@@ -121,6 +121,23 @@ _Add your screenshots here_
   is missing or blocked by antivirus, a built-in Windows mode still provides live stats,
   blocking and upload limits.
 
+### 🗃️ Data workspace
+- **Explorer** — every database on your machine in one tree (Docker containers, local
+  services, saved connections, SQLite files in your projects): PostgreSQL, MySQL/MariaDB,
+  SQLite, MongoDB and Redis. Browse databases → schemas → tables, a fast data grid with
+  inline editing, table structure and DDL, a SQL editor with autocompletion, users and
+  permissions, export, and a shell — with read-only mode and a guard that stops
+  destructive statements until you confirm.
+- **Containers** — full Docker management: all containers with live logs, stats and a shell,
+  environment (secrets masked), mounts, images, volumes, networks and Compose stacks.
+
+### 🛰️ Remote servers (SSH)
+- Add your servers once (key or password, stored encrypted) and verify their host key.
+- Open their databases in the Explorer through SSH tunnels — no database port has to be
+  exposed — manage their Docker from the Containers page, and open an SSH terminal.
+- Per-server dashboard: CPU, memory, disks, network, systemd services, processes and logs.
+- Production servers are read-only by default.
+
 ### 🔄 Effortless updates
 - **Installer-based auto-update** — Setup installations use the built-in updater
   (Rust) + NSIS flow. DevFlow downloads the release installer in the
@@ -370,6 +387,20 @@ Made with ⚡ by **[DevTune](https://devtune.app)**
   کنترلِ کامل از درایورِ امضاشده‌ی WinDivert استفاده می‌کند؛ اگر درایور نباشد یا آنتی‌ویروس
   آن را مسدود کند، حالتِ داخلیِ ویندوز همچنان آمارِ زنده، مسدودسازی و محدودیتِ آپلود را
   فراهم می‌کند.
+
+### 🗃️ فضای کاری داده
+- **Explorer** — همه‌ی دیتابیس‌های سیستم در یک درخت (کانتینرهای داکر، سرویس‌های محلی، اتصال‌های
+  ذخیره‌شده، فایل‌های SQLite پروژه‌ها): PostgreSQL، MySQL/MariaDB، SQLite، MongoDB و Redis؛ مرور
+  جدول‌ها، گرید داده با ویرایش، ساختار جدول، ادیتور SQL، کاربران و دسترسی‌ها، خروجی و شل — با
+  حالت فقط‌خواندنی و تأیید برای دستورهای خطرناک.
+- **Containers** — مدیریت کامل داکر: لاگ و آمار زنده، شل داخل کانتینر، متغیرها، ایمیج‌ها،
+  ولوم‌ها، شبکه‌ها و Compose.
+
+### 🛰️ سرورهای ریموت (SSH)
+- سرورها را یک بار اضافه کنید (کلید یا رمز، رمزنگاری‌شده) و اثر انگشتشان را تأیید کنید.
+- دیتابیس‌های سرور در Explorer از طریق SSH Tunnel، داکرِ سرور در Containers و ترمینال SSH.
+- داشبورد هر سرور: CPU، رم، دیسک، شبکه، سرویس‌ها، پروسه‌ها و لاگ‌ها.
+- سرورهای Production به‌طور پیش‌فرض فقط‌خواندنی هستند.
 
 ### 🔄 آپدیتِ بی‌دردسر
 - **آپدیت استاندارد با نصب‌کننده** — نسخه‌ای که با Setup نصب شده از مسیرِ

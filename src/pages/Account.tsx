@@ -139,7 +139,7 @@ function UpdateSection({ serverUrl }: { serverUrl: string }) {
           <CheckCircle2 size={15} /> You are up to date (v{result.currentVersion}).
         </p>
       )}
-      <p className="text-xs text-slate-600">Updates are delivered from {serverUrl}</p>
+      <p className="text-xs text-slate-500">Updates are delivered from {serverUrl}</p>
     </div>
   )
 }

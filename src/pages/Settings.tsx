@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Save, Plus, X, Moon, Sun, Check, Download, Upload, Loader2, Shield, RefreshCw } from 'lucide-react'
+import { Save, Plus, X, Moon, Sun, Monitor, Check, Download, Upload, Loader2, Shield, RefreshCw } from 'lucide-react'
 import { useApp } from '../state/store'
 import { notify } from '../state/notifications'
 import { confirmAction } from '../state/confirm'
 import { api, isElectron } from '../lib/ipc'
-import { THEMES, applyTheme, getThemeChoice, type ThemeMode } from '../lib/theme'
+import { THEMES, setThemeChoice, useThemeChoice, type ThemeMode } from '../lib/theme'
 import { FONTS, applyFont, getFontId } from '../lib/font'
 import { Switch, SwitchField } from '../components/Switch'
 import type { PackageManager, PreferredEditor, PreferredNodeManager, ProxySetupStatus, PortStatusOverview } from '../shared/types'
@@ -379,21 +379,19 @@ function BackupSection() {
   )
 }
 
-function AppearanceSection() {
-  const [choice, setChoice] = useState(getThemeChoice)
-  const [fontId, setFontId] = useState(getFontId)
+const MODE_OPTIONS: { id: ThemeMode; label: string; icon: typeof Moon; hint: string }[] = [
+  { id: 'light', label: 'Light', icon: Sun, hint: 'Always light' },
+  { id: 'dark', label: 'Dark', icon: Moon, hint: 'Always dark' },
+  { id: 'system', label: 'System', icon: Monitor, hint: 'Follows Windows' },
+]
 
-  useEffect(() => {
-    applyTheme(choice)
-  }, [choice])
+function AppearanceSection() {
+  const choice = useThemeChoice()
+  const [fontId, setFontId] = useState(getFontId)
 
   useEffect(() => {
     applyFont(fontId)
   }, [fontId])
-
-  function update(patch: Partial<typeof choice>) {
-    setChoice((prev) => ({ ...prev, ...patch }))
-  }
 
   return (
     <SettingsSection
@@ -401,34 +399,47 @@ function AppearanceSection() {
       description="Pick a color theme, mode, and font — applied instantly across the whole app."
     >
       <SettingsSubsection title="Mode">
-        <div className="flex items-center gap-2">
-          {(['dark', 'light'] as ThemeMode[]).map((m) => (
-            <button
-              key={m}
-              onClick={() => update({ mode: m })}
-              className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium capitalize ${
-                choice.mode === m
-                  ? 'border-accent bg-accent/10 text-white'
-                  : 'border-edge text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {m === 'dark' ? <Moon size={14} /> : <Sun size={14} />} {m}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Color mode">
+          {MODE_OPTIONS.map((m) => {
+            const Icon = m.icon
+            const active = choice.mode === m.id
+            return (
+              <button
+                key={m.id}
+                role="radio"
+                aria-checked={active}
+                onClick={() => setThemeChoice({ mode: m.id })}
+                aria-label={`${m.label} — ${m.hint}`}
+                title={m.hint}
+                className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium ${
+                  active ? 'border-accent bg-accent/10 text-white' : 'border-edge text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Icon size={14} /> {m.label}
+              </button>
+            )
+          })}
         </div>
+        {choice.mode === 'system' && (
+          <p className="text-xs text-slate-500">
+            Following Windows — currently <span className="font-medium text-slate-300">{choice.resolved}</span>. Switches
+            automatically when you change your Windows color mode.
+          </p>
+        )}
       </SettingsSubsection>
 
       <SettingsDivider />
 
       <SettingsSubsection title="Color theme">
-        <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
+        <div className="grid grid-cols-4 gap-3 lg:grid-cols-8">
           {THEMES.map((t) => {
             const active = choice.theme === t.id
-            const mode = choice.mode
+            const mode = choice.resolved
             return (
               <button
                 key={t.id}
-                onClick={() => update({ theme: t.id })}
+                onClick={() => setThemeChoice({ theme: t.id })}
+                title={t.hint ?? t.name}
                 className={`flex flex-col items-center gap-2.5 rounded-xl border p-3.5 transition-colors ${
                   active ? 'border-accent bg-accent/5' : 'border-edge bg-bg hover:border-slate-600'
                 }`}
@@ -444,11 +455,16 @@ function AppearanceSection() {
                     </span>
                   )}
                 </span>
-                <span className={`text-xs font-medium ${active ? 'text-white' : 'text-slate-400'}`}>{t.name}</span>
+                <span className={`text-center text-xs leading-tight font-medium ${active ? 'text-white' : 'text-slate-400'}`}>
+                  {t.name}
+                </span>
               </button>
             )
           })}
         </div>
+        {THEMES.find((t) => t.id === choice.theme)?.hint && (
+          <p className="text-xs text-slate-500">{THEMES.find((t) => t.id === choice.theme)?.hint}</p>
+        )}
       </SettingsSubsection>
 
       <SettingsDivider />
@@ -599,7 +615,7 @@ export function Settings() {
                 </button>
               </span>
             ))}
-            {reserved.length === 0 && <span className="text-sm text-slate-600">No reserved ports.</span>}
+            {reserved.length === 0 && <span className="text-sm text-slate-500">No reserved ports.</span>}
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -652,7 +668,7 @@ export function Settings() {
                   <RefreshCw size={15} className={portStatusLoading ? 'animate-spin' : ''} />
                 </button>
               </div>
-              <p className="text-[11px] text-slate-600">
+              <p className="text-[11px] text-slate-500">
                 Pick an occupied port to pre-fill the rule below, or refresh to rescan listeners.
               </p>
             </div>

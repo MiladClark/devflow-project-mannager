@@ -1,8 +1,37 @@
 import { useEffect, useRef } from 'react'
-import { Terminal as XTerm } from '@xterm/xterm'
+import { Terminal as XTerm, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { api } from '../lib/ipc'
+import { subscribeTheme } from '../lib/theme'
 import '@xterm/xterm/css/xterm.css'
+
+/** Resolve a CSS colour expression (vars, color-mix…) to rgba() — xterm paints to
+ *  a canvas and cannot read CSS variables itself. */
+function resolveColor(expr: string, alpha = 1): string {
+  const probe = document.createElement('span')
+  probe.style.color = expr
+  probe.style.display = 'none'
+  document.body.appendChild(probe)
+  const computed = getComputedStyle(probe).color
+  probe.remove()
+  const ctx = document.createElement('canvas').getContext('2d')
+  if (!ctx) return computed
+  ctx.fillStyle = computed
+  ctx.fillRect(0, 0, 1, 1)
+  const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
+  return `rgba(${r}, ${g}, ${b}, ${((a / 255) * alpha).toFixed(3)})`
+}
+
+/** Terminal palette follows the (always dark) log console tokens + the theme accent. */
+function terminalTheme(): ITheme {
+  return {
+    background: resolveColor('var(--log-bg)'),
+    foreground: resolveColor('var(--log-fg)'),
+    cursor: resolveColor('var(--log-accent)'),
+    cursorAccent: resolveColor('var(--log-bg)'),
+    selectionBackground: resolveColor('var(--log-accent)', 0.32),
+  }
+}
 
 /** Mounts an xterm view attached to an existing main-process PTY session. */
 export function TerminalView({ sessionId, onExit }: { sessionId: string; onExit: (code: number) => void }) {
@@ -16,12 +45,7 @@ export function TerminalView({ sessionId, onExit }: { sessionId: string; onExit:
       fontFamily: '"Cascadia Mono", Consolas, monospace',
       fontSize: 13,
       cursorBlink: true,
-      theme: {
-        background: '#0a0f1d',
-        foreground: '#cbd5e1',
-        cursor: '#22d3ee',
-        selectionBackground: '#334155',
-      },
+      theme: terminalTheme(),
       scrollback: 4000,
     })
     const fit = new FitAddon()
@@ -61,8 +85,14 @@ export function TerminalView({ sessionId, onExit }: { sessionId: string; onExit:
     api.termResize(sessionId, term.cols, term.rows)
     term.focus()
 
+    // re-skin live when the theme / mode changes
+    const unTheme = subscribeTheme(() => {
+      term.options.theme = terminalTheme()
+    })
+
     return () => {
       disposed = true
+      unTheme()
       observer.disconnect()
       unData()
       unExit()
@@ -72,5 +102,5 @@ export function TerminalView({ sessionId, onExit }: { sessionId: string; onExit:
     }
   }, [sessionId, onExit])
 
-  return <div ref={hostRef} className="h-full w-full overflow-hidden rounded-lg bg-[#0a0f1d] p-1.5" />
+  return <div ref={hostRef} className="h-full w-full overflow-hidden rounded-lg bg-[var(--log-bg)] p-1.5" />
 }

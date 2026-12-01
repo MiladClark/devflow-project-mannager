@@ -4,7 +4,10 @@
     {
       "name": "devflow",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev:web"
+      ],
       "port": 3007,
       "autoPort": true
     }

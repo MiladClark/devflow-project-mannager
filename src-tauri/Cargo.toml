@@ -1,0 +1,40 @@
+[package]
+name = "devflow-manager"
+version.workspace = true
+edition.workspace = true
+description = "DevFlow Manager — local dev projects + network control"
+default-run = "devflow-manager"
+
+[[bin]]
+name = "devflow-manager"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+devflow-core.workspace = true
+devflow-sys.workspace = true
+devflow-projects.workspace = true
+devflow-runner.workspace = true
+devflow-scaffold.workspace = true
+devflow-build.workspace = true
+devflow-account.workspace = true
+devflow-net.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+log.workspace = true
+dirs.workspace = true
+parking_lot.workspace = true
+tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-clipboard-manager = "2"
+env_logger = "0.11"
+
+[features]
+# Tauri uses this to switch between dev server and bundled assets.
+custom-protocol = ["tauri/custom-protocol"]

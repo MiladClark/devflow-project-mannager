@@ -48,7 +48,7 @@ export function RightRail() {
                 </div>
               )
             })}
-            {activity.length === 0 && <p className="text-xs text-slate-600">No activity yet.</p>}
+            {activity.length === 0 && <p className="text-xs text-slate-500">No activity yet.</p>}
           </div>
         </section>
 
@@ -74,7 +74,7 @@ export function RightRail() {
             <div className="h-14">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={systemHistory}>
-                  <Area type="monotone" dataKey="cpu" stroke="#22d3ee" fill="#22d3ee22" strokeWidth={1.5} isAnimationActive={false} />
+                  <Area type="monotone" dataKey="cpu" stroke="var(--color-accent)" fill="var(--color-accent)" fillOpacity={0.13} strokeWidth={1.5} isAnimationActive={false} />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
@@ -103,7 +103,7 @@ export function RightRail() {
               <span className="shrink-0 rounded-full bg-slate-800 px-2 text-xs text-slate-300">{count}</span>
             </div>
           ))}
-          {frameworkCounts.size === 0 && <p className="col-span-2 px-2 text-xs text-slate-600">No projects yet</p>}
+          {frameworkCounts.size === 0 && <p className="col-span-2 px-2 text-xs text-slate-500">No projects yet</p>}
         </div>
       </div>
         </>

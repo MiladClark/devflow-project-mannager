@@ -2,9 +2,9 @@
  * Start the one canonical release pipeline.
  *
  * The GitHub Actions tag workflow is the only publisher because it builds the
- * Setup installer, latest.yml, blockmap, portable ZIP, and DevTune records as
- * one release. Local ad-hoc uploads previously produced ZIP-only releases that
- * electron-updater could not install.
+ * Setup installer, latest.yml, portable ZIP, and DevTune records as one release
+ * (scripts/package-tauri.mjs). Local ad-hoc uploads would produce releases the
+ * in-app updater cannot install.
  *
  * Usage:
  *   npm run release:publish

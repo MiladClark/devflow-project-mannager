@@ -60,8 +60,9 @@ export function ScanProjectsDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="flex max-h-[80vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-edge bg-panel shadow-2xl">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center p-4" role="presentation">
+      <div className="app-scrim absolute inset-0" onMouseDown={() => onClose()} aria-hidden />
+      <div className="app-frost-popover app-dialog animate-scale-in relative flex max-h-[80vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-edge shadow-2xl">
         <div className="flex items-center justify-between border-b border-edge px-5 py-4">
           <h3 className="font-semibold text-white">Scan folder for projects</h3>
           <button type="button" onClick={onClose} className="text-slate-500 hover:text-slate-300">

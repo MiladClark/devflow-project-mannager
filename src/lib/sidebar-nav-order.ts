@@ -30,10 +30,18 @@ export function resetNavGroupOrder() {
   }
 }
 
-/** Merge saved order with defaults — drops unknown ids, appends new groups. */
+/**
+ * Merge saved order with defaults — drops unknown ids (e.g. the retired 'app'
+ * group, now the account menu) and appends groups that are new since the save.
+ */
 export function getOrderedNavGroups(): NavGroup[] {
   const saved = getNavGroupOrder()
   if (!saved?.length) return [...NAV_GROUPS]
+
+  // rewrite a stale saved order once so retired ids don't linger in storage
+  const known = new Set(NAV_GROUPS.map((g) => g.id))
+  const cleaned = saved.filter((id, i) => known.has(id) && saved.indexOf(id) === i)
+  if (cleaned.length !== saved.length) setNavGroupOrder(cleaned)
 
   const byId = new Map(NAV_GROUPS.map((g) => [g.id, g]))
   const ordered: NavGroup[] = []

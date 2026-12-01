@@ -11,10 +11,10 @@ const ICON: Record<NotifyLevel, typeof CheckCircle2> = {
 }
 
 const ACCENT: Record<NotifyLevel, string> = {
-  success: 'border-emerald-500/40 text-emerald-300',
-  error: 'border-rose-500/40 text-rose-300',
-  warn: 'border-amber-500/40 text-amber-300',
-  info: 'border-sky-500/40 text-sky-300',
+  success: 'border-emerald-500/40 text-emerald-400',
+  error: 'border-rose-500/40 text-rose-400',
+  warn: 'border-amber-500/40 text-amber-400',
+  info: 'border-sky-500/40 text-sky-400',
 }
 
 // errors linger; the rest auto-dismiss
@@ -43,8 +43,8 @@ function Toast({ item }: { item: AppNotification }) {
           dismissToast(item.id)
         }
       }}
-      className={`animate-slide-in-right pointer-events-auto flex w-80 items-start gap-3 rounded-xl border bg-panel/95 p-3.5 shadow-2xl backdrop-blur ${ACCENT[item.level]} ${
-        item.route ? 'cursor-pointer hover:bg-panel' : ''
+      className={`app-frost-popover app-toast animate-slide-in-right pointer-events-auto flex w-80 items-start gap-3 rounded-2xl border p-3.5 shadow-2xl ${ACCENT[item.level]} ${
+        item.route ? 'cursor-pointer' : ''
       }`}
     >
       <Icon size={17} className="mt-0.5 shrink-0" />

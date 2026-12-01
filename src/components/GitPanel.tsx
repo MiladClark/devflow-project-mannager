@@ -235,7 +235,7 @@ export function GitPanel({ projectId }: { projectId: string }) {
               onAction={() => run('unstage', () => api.gitUnstage(projectId, [f.path]))}
             />
           ))}
-          {status.staged.length === 0 && <p className="px-2 py-1 text-xs text-slate-600">Nothing staged.</p>}
+          {status.staged.length === 0 && <p className="px-2 py-1 text-xs text-slate-500">Nothing staged.</p>}
         </div>
 
         <div className="rounded-xl border border-edge bg-panel p-3">
@@ -273,7 +273,7 @@ export function GitPanel({ projectId }: { projectId: string }) {
             />
           ))}
           {status.unstaged.length + status.untracked.length === 0 && (
-            <p className="px-2 py-1 text-xs text-slate-600">Working tree clean.</p>
+            <p className="px-2 py-1 text-xs text-slate-500">Working tree clean.</p>
           )}
         </div>
       </div>

@@ -34,6 +34,7 @@ import { ScriptRunner } from '../components/ScriptRunner'
 import { ComposePanel } from '../components/ComposePanel'
 import { OpenInEditorButton } from '../components/OpenInEditorButton'
 import { EligibilityDialog } from '../components/build/EligibilityDialog'
+import { chartTooltipProps } from '../lib/chart'
 import type { PortOwner, StartResult, RunActionResult, BuildIssue } from '../shared/types'
 
 type Tab = 'logs' | 'monitor' | 'terminal' | 'git' | 'env' | 'health' | 'scripts' | 'stack' | 'settings'
@@ -273,11 +274,11 @@ export function ProjectDetail() {
                 <AreaChart data={history}>
                   <YAxis hide domain={[0, 100]} />
                   <Tooltip
-                    contentStyle={{ background: '#101a2e', border: '1px solid #1d2a44', borderRadius: 8 }}
+                    {...chartTooltipProps}
                     labelFormatter={() => ''}
                     formatter={(v) => [`${Number(v).toFixed(1)}%`, 'CPU']}
                   />
-                  <Area type="monotone" dataKey="cpu" stroke="#22d3ee" fill="#22d3ee22" strokeWidth={2} isAnimationActive={false} />
+                  <Area type="monotone" dataKey="cpu" stroke="var(--color-accent)" fill="var(--color-accent)" fillOpacity={0.13} strokeWidth={2} isAnimationActive={false} />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
@@ -292,11 +293,11 @@ export function ProjectDetail() {
                 <AreaChart data={history}>
                   <YAxis hide />
                   <Tooltip
-                    contentStyle={{ background: '#101a2e', border: '1px solid #1d2a44', borderRadius: 8 }}
+                    {...chartTooltipProps}
                     labelFormatter={() => ''}
                     formatter={(v) => [formatBytes(Number(v)), 'Memory']}
                   />
-                  <Area type="monotone" dataKey="mem" stroke="#34d399" fill="#34d39922" strokeWidth={2} isAnimationActive={false} />
+                  <Area type="monotone" dataKey="mem" stroke="var(--color-emerald-400)" fill="var(--color-emerald-400)" fillOpacity={0.13} strokeWidth={2} isAnimationActive={false} />
                 </AreaChart>
               </ResponsiveContainer>
             </div>

@@ -34,7 +34,7 @@ export function Logs() {
             <StatusBadge status={runtime[p.id]?.status ?? 'stopped'} />
           </button>
         ))}
-        {projects.length === 0 && <p className="text-sm text-slate-600">No projects.</p>}
+        {projects.length === 0 && <p className="text-sm text-slate-500">No projects.</p>}
       </div>
       <div className="min-w-0 flex-1 pt-11">
         {selected ? (

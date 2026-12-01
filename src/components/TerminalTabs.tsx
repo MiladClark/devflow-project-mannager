@@ -99,7 +99,7 @@ export function TerminalTabs({ projectId, cwd }: { projectId: string; cwd: strin
             <ChevronDown size={11} />
           </button>
           {shellMenu && (
-            <div className="animate-pop-in absolute top-8 left-0 z-20 w-40 rounded-lg border border-edge bg-panel p-1 shadow-xl">
+            <div className="app-frost-popover animate-pop-in absolute top-8 left-0 z-20 w-40 rounded-xl border border-edge p-1 shadow-xl">
               {shells.map((sh) => (
                 <button
                   key={sh}

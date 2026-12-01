@@ -56,8 +56,11 @@ import type {
   BuildStageState,
   BuildEligibility,
 } from '../shared/types'
+import type { NetworkApi } from '../shared/network'
+import { createNetworkMock } from './net-mock'
 
-export interface Api {
+/** window.api — the desktop backend surface (network control lives in NetworkApi). */
+export interface Api extends NetworkApi {
   listProjects(): Promise<Project[]>
   importProject(): Promise<{ ok: boolean; project?: Project; error?: string }>
   removeProject(id: string): Promise<boolean>
@@ -276,7 +279,40 @@ const mockLicenseBase: LicenseState = {
   appVersion: '0.1.8',
   deviceLabel: 'DESKTOP-MOCK',
 }
-let mockLicense: LicenseState = { ...mockLicenseBase }
+/**
+ * Browser preview only: `localStorage['devflow-mock-license'] = 'pro' | 'trial' |
+ * 'grace' | 'guest'` starts the mock in that account state (default: signed out).
+ */
+function initialMockLicense(): LicenseState {
+  let kind: string | null = null
+  try {
+    kind = localStorage.getItem('devflow-mock-license')
+  } catch {
+    /* ignore */
+  }
+  const demoUser = {
+    signedIn: true,
+    activated: true,
+    email: 'clark@devtune.app',
+    userName: 'Clark Rahimi',
+    seatsUsed: 2,
+    seatLimit: 3,
+  }
+  const inAYear = new Date(Date.now() + 300 * 86_400_000).toISOString()
+  switch (kind) {
+    case 'pro':
+      return { ...mockLicenseBase, ...demoUser, valid: true, plan: 'pro', tier: 'pro', expiresAt: inAYear }
+    case 'trial':
+      return { ...mockLicenseBase, ...demoUser, valid: true, plan: 'pro', tier: 'freeapp', daysRemaining: 9, seatLimit: 1, seatsUsed: 1 }
+    case 'grace':
+      return { ...mockLicenseBase, ...demoUser, valid: true, inGrace: true, plan: 'pro', tier: 'pro', expiresAt: inAYear }
+    case 'guest':
+      return { ...mockLicenseBase, guestMode: true }
+    default:
+      return { ...mockLicenseBase }
+  }
+}
+let mockLicense: LicenseState = initialMockLicense()
 
 /** Browser-only mock so the renderer can be previewed outside Electron. */
 function createMockApi(): Api {
@@ -579,7 +615,10 @@ function createMockApi(): Api {
       return { ...mockLicense }
     },
     exitGuestMode: async () => {
-      mockLicense = { ...mockLicenseBase, guestMode: false, deviceLabel: 'BROWSER-MOCK', appVersion: '0.1.8' }
+      // a signed-in preview account (devflow-mock-license) stays signed in
+      mockLicense = mockLicense.signedIn
+        ? { ...mockLicense, guestMode: false }
+        : { ...mockLicenseBase, guestMode: false, deviceLabel: 'BROWSER-MOCK', appVersion: '0.1.8' }
       return { ...mockLicense }
     },
     signOutAuth: async () => ({ ok: false, error: 'Not available in browser preview' }),
@@ -694,6 +733,8 @@ function createMockApi(): Api {
     onBuildLog: () => noopUnsub,
     onBuildStage: () => noopUnsub,
     onBuildState: () => noopUnsub,
+    // network control — simulated adapters, apps, rules and engine states
+    ...createNetworkMock(),
   }
 }
 

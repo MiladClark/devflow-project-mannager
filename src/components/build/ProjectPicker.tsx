@@ -89,11 +89,11 @@ export function ProjectPicker({ onSelect }: { onSelect: (path: string) => void }
               </div>
               <div className="flex items-center justify-between gap-2">
                 {loading || !e ? (
-                  <span className="text-xs text-slate-600">Checking…</span>
+                  <span className="text-xs text-slate-500">Checking…</span>
                 ) : (
                   <EligibilityBadge status={e.status} label={e.statusLabel} size="sm" />
                 )}
-                {e?.lastBuildAt && <span className="text-[11px] text-slate-600">Last built {timeAgo(e.lastBuildAt)}</span>}
+                {e?.lastBuildAt && <span className="text-[11px] text-slate-500">Last built {timeAgo(e.lastBuildAt)}</span>}
               </div>
             </div>
           )

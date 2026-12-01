@@ -4,6 +4,7 @@ import { api } from '../lib/ipc'
 import { useApp } from '../state/store'
 import type { PreferredEditor } from '../shared/types'
 import { EditorIcon } from './EditorIcon'
+import { FloatingPortal, useAnchoredStyle } from './Floating'
 
 const LABEL: Record<'vscode' | 'cursor', string> = { vscode: 'VS Code', cursor: 'Cursor' }
 
@@ -12,6 +13,8 @@ export function OpenInEditorButton({ projectId, className = '' }: { projectId: s
   const [editors, setEditors] = useState({ vscode: false, cursor: false })
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const menuStyle = useAnchoredStyle(rootRef, open, { placement: 'bottom-end', offset: 4 })
 
   useEffect(() => {
     api.detectEditors().then(setEditors)
@@ -20,7 +23,9 @@ export function OpenInEditorButton({ projectId, className = '' }: { projectId: s
   useEffect(() => {
     if (!open) return
     function onPointerDown(e: PointerEvent) {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
+      const t = e.target as Node
+      if (rootRef.current?.contains(t) || menuRef.current?.contains(t)) return
+      setOpen(false)
     }
     document.addEventListener('pointerdown', onPointerDown)
     return () => document.removeEventListener('pointerdown', onPointerDown)
@@ -81,7 +86,8 @@ export function OpenInEditorButton({ projectId, className = '' }: { projectId: s
             <ChevronDown size={13} className={open ? 'rotate-180 transition-transform' : 'transition-transform'} />
           </button>
           {open && (
-            <div className="animate-pop-in app-frost-popover absolute top-full right-0 z-50 mt-1 min-w-40 rounded-lg border border-edge p-1 shadow-xl">
+            <FloatingPortal>
+            <div ref={menuRef} style={menuStyle} className="animate-pop-in app-frost-popover min-w-40 rounded-xl border border-edge p-1 shadow-xl">
               <button
                 type="button"
                 onClick={() => void launch(other)}
@@ -91,6 +97,7 @@ export function OpenInEditorButton({ projectId, className = '' }: { projectId: s
                 Open in {LABEL[other]}
               </button>
             </div>
+            </FloatingPortal>
           )}
         </>
       )}

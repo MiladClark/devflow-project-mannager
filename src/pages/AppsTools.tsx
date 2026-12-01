@@ -412,7 +412,7 @@ export function AppsTools() {
         return (
           <section key={cat.key}>
             <h3 className="text-sm font-semibold tracking-wider text-slate-400 uppercase">{cat.label}</h3>
-            <p className="mb-3 text-xs text-slate-600">{cat.blurb}</p>
+            <p className="mb-3 text-xs text-slate-500">{cat.blurb}</p>
             {!statuses ? (
               <SkeletonToolCards count={tools.length} />
             ) : (

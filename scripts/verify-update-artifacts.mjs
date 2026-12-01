@@ -1,7 +1,8 @@
 /**
- * Fail a release before publication unless electron-builder produced a complete
- * NSIS auto-update bundle: channel manifest, installer, and differential blockmap.
+ * Fail a release before publication unless the build produced a complete NSIS
+ * auto-update bundle: channel manifest (latest.yml) pointing at an existing installer.
  */
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -58,9 +59,13 @@ if (!sha512 || !/^[A-Za-z0-9+/]{80,}={0,2}$/.test(sha512)) {
   fail('manifest is missing a base64 SHA-512 checksum')
 }
 
-const blockmapPath = `${installerPath}.blockmap`
-if (!existsSync(blockmapPath)) fail(`missing differential blockmap: ${path.basename(blockmapPath)}`)
-if (statSync(blockmapPath).size <= 0) fail(`blockmap is empty: ${path.basename(blockmapPath)}`)
+// Tauri builds ship no differential blockmap — the in-app updater downloads the full installer.
 
-console.log(`Verified ${path.basename(manifestPath)} -> ${installerName}`)
-console.log(`Verified ${path.basename(blockmapPath)}`)
+// The in-app updater rejects a download whose SHA-512 or size differs — check here first.
+const actual = createHash('sha512').update(readFileSync(installerPath)).digest('base64')
+if (actual !== sha512) fail(`SHA-512 mismatch: manifest ${sha512.slice(0, 16)}… vs installer ${actual.slice(0, 16)}…`)
+const size = /^\s*size:\s*(\d+)/m.exec(manifest)?.[1]
+const actualSize = statSync(installerPath).size
+if (size && Number(size) !== actualSize) fail(`size mismatch: manifest ${size} vs installer ${actualSize}`)
+
+console.log(`Verified ${path.basename(manifestPath)} -> ${installerName} (SHA-512 and size match, ${actualSize} bytes)`)

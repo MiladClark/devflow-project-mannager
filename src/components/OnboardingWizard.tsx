@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, ChevronLeft, ChevronRight, Moon, Plus, Sun, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Monitor, Moon, Plus, Sun, X } from 'lucide-react'
 import logoBlue from '../assets/logo-blue.svg'
 import { api, isElectron } from '../lib/ipc'
 import { FONTS, applyFont, getFontId } from '../lib/font'
-import { THEMES, applyTheme, getThemeChoice, type ThemeMode } from '../lib/theme'
+import { THEMES, applyTheme, getThemeChoice, resolveMode, type ThemeMode } from '../lib/theme'
 import { useApp } from '../state/store'
 import type { AppSettings, PackageManager, PreferredEditor, PreferredNodeManager } from '../shared/types'
 import { FramelessChrome } from './FramelessChrome'
@@ -117,7 +117,7 @@ export function OnboardingWizard({ settings, onDone }: OnboardingWizardProps) {
 
   return (
     <FramelessChrome>
-      <div className="flex h-full flex-col bg-bg">
+      <div className="app-screen flex h-full flex-col bg-bg">
         <div className="mx-auto flex h-full w-full max-w-2xl flex-col px-6 py-8 sm:px-10">
           <header className="mb-8 flex items-start gap-4">
             <img src={logoBlue} alt="" className="h-12 w-12 shrink-0" draggable={false} />
@@ -145,7 +145,7 @@ export function OnboardingWizard({ settings, onDone }: OnboardingWizardProps) {
                         ? 'bg-accent/15 text-accent'
                         : done
                           ? 'bg-edge/60 text-slate-300'
-                          : 'bg-transparent text-slate-600'
+                          : 'bg-transparent text-slate-500'
                     }`}
                   >
                     {i + 1}. {s.label}
@@ -171,7 +171,7 @@ export function OnboardingWizard({ settings, onDone }: OnboardingWizardProps) {
                   <div>
                     <p className="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">Mode</p>
                     <div className="flex items-center gap-2">
-                      {(['dark', 'light'] as ThemeMode[]).map((m) => (
+                      {(['light', 'dark', 'system'] as ThemeMode[]).map((m) => (
                         <button
                           key={m}
                           type="button"
@@ -182,7 +182,7 @@ export function OnboardingWizard({ settings, onDone }: OnboardingWizardProps) {
                               : 'border-edge text-slate-400 hover:text-slate-200'
                           }`}
                         >
-                          {m === 'dark' ? <Moon size={14} /> : <Sun size={14} />} {m}
+                          {m === 'dark' ? <Moon size={14} /> : m === 'light' ? <Sun size={14} /> : <Monitor size={14} />} {m}
                         </button>
                       ))}
                     </div>
@@ -193,7 +193,7 @@ export function OnboardingWizard({ settings, onDone }: OnboardingWizardProps) {
                     <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
                       {THEMES.map((t) => {
                         const active = themeChoice.theme === t.id
-                        const mode = themeChoice.mode
+                        const mode = resolveMode(themeChoice.mode)
                         return (
                           <button
                             key={t.id}
@@ -310,7 +310,7 @@ export function OnboardingWizard({ settings, onDone }: OnboardingWizardProps) {
                         </span>
                       ))}
                       {draft.reservedPorts.length === 0 && (
-                        <span className="text-sm text-slate-600">No reserved ports.</span>
+                        <span className="text-sm text-slate-500">No reserved ports.</span>
                       )}
                     </div>
                     <div className="flex flex-col gap-2 sm:flex-row">

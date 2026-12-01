@@ -6,6 +6,7 @@ import { TOOLS } from '../shared/tools'
 import { PAGES } from '../lib/nav'
 import { useGuestLock } from '../lib/guest'
 import { FrameworkIcon } from './FrameworkIcon'
+import { FloatingPortal, useAnchoredStyle } from './Floating'
 
 interface Hit {
   key: string
@@ -40,6 +41,7 @@ export function SearchBox({ className }: { className?: string }) {
   const [active, setActive] = useState(0)
   const ref = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
 
   const q = search.trim().toLowerCase()
 
@@ -102,7 +104,9 @@ export function SearchBox({ className }: { className?: string }) {
 
   useEffect(() => {
     function onClick(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+      const t = e.target as Node
+      if (ref.current?.contains(t) || panelRef.current?.contains(t)) return
+      setOpen(false)
     }
     window.addEventListener('mousedown', onClick)
     return () => window.removeEventListener('mousedown', onClick)
@@ -112,7 +116,7 @@ export function SearchBox({ className }: { className?: string }) {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return
       const target = e.target as HTMLElement
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable || target.closest('.xterm')) return
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable || target.closest?.('.xterm')) return
       e.preventDefault()
       if (guardGuest()) return
       inputRef.current?.focus()
@@ -161,6 +165,8 @@ export function SearchBox({ className }: { className?: string }) {
   }
 
   const showPanel = open && (focused || q.length > 0)
+  // portalled out of the frosted TopBar so the results panel blurs the page behind it
+  const panelStyle = useAnchoredStyle(ref, showPanel, { placement: 'bottom-stretch', offset: 6 })
   let lastGroup = ''
 
   return (
@@ -211,7 +217,8 @@ export function SearchBox({ className }: { className?: string }) {
       </div>
 
       {showPanel && (
-        <div className="app-frost-popover animate-pop-in absolute top-[calc(100%+6px)] right-0 left-0 z-50 overflow-hidden rounded-xl border border-edge shadow-2xl">
+        <FloatingPortal>
+        <div ref={panelRef} style={panelStyle} className="app-frost-popover animate-pop-in overflow-hidden rounded-2xl border border-edge shadow-2xl">
           <div className="max-h-80 overflow-y-auto p-1.5">
             {!q && (
               <p className="px-3 pt-1.5 pb-2 text-[11px] text-slate-500">Quick access — or type to filter</p>
@@ -255,9 +262,10 @@ export function SearchBox({ className }: { className?: string }) {
             <span>↑↓ navigate</span>
             <span>↵ open</span>
             <span>Esc clear</span>
-            {!q && <span className="ml-auto text-slate-600">Ctrl+K commands</span>}
+            {!q && <span className="ml-auto text-slate-500">Ctrl+K commands</span>}
           </div>
         </div>
+        </FloatingPortal>
       )}
     </div>
   )

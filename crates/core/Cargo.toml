@@ -1,0 +1,14 @@
+[package]
+name = "devflow-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+futures.workspace = true
+parking_lot.workspace = true
+uuid.workspace = true
+dirs.workspace = true
+log.workspace = true

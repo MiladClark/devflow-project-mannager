@@ -1,10 +1,9 @@
 name: Release
 
 # Push a tag like "v1.2.0" (matching the version in package.json) to trigger
-# this. Windows-only for now (no macOS build — see git history if that needs
-# reviving): builds the portable zip + NSIS Setup installer, publishes both
-# to a GitHub Release, and registers each with DevTune's OTA update-check API
-# — no manual build/upload/registration step needed.
+# this. Windows-only: builds the Tauri app (Rust backend + the devflow-netd
+# network service), produces the NSIS Setup installer + portable zip, publishes
+# them to a GitHub Release and registers each with DevTune's OTA update API.
 on:
   push:
     tags:
@@ -36,49 +35,27 @@ jobs:
             exit 1
           fi
 
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
       - name: Install dependencies
         run: npm ci
 
-      - name: Build Windows portable zip
-        shell: bash
-        run: |
-          npm run package
-          node scripts/package-zip.mjs --out-dir release
+      - name: Fetch WinDivert driver (network control engine)
+        run: npm run fetch:windivert
 
-      - name: Build Windows Setup installer
+      # Builds devflow-netd + the Tauri NSIS installer, then writes release/:
+      # Setup exe, latest.yml (update feed read by the in-app updater),
+      # portable zip and the manifest*.json files registered with DevTune below.
+      - name: Build Windows release
         shell: bash
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: npx electron-builder --win nsis --publish never
+        run: node scripts/package-tauri.mjs --out-dir release --require-windivert
 
       - name: Validate auto-update bundle
         run: node scripts/verify-update-artifacts.mjs --dir release --version "${{ github.ref_name }}"
-
-      - name: Prepare Setup installer manifest
-        shell: bash
-        run: |
-          set -e
-          FILE=$(ls release/*.exe | head -n 1)
-          if [ -z "$FILE" ]; then
-            echo "::error::No Setup installer artifact found in release/"
-            exit 1
-          fi
-          VERSION="$(node -p "require('./package.json').version")"
-          node -e "
-            const fs = require('fs');
-            const crypto = require('crypto');
-            const file = process.argv[1];
-            const hash = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-            const info = {
-              platform: 'windows-setup',
-              version: '$VERSION',
-              fileName: require('path').basename(file),
-              sha256: hash,
-              sizeBytes: fs.statSync(file).size,
-            };
-            fs.writeFileSync('release/manifest-setup.json', JSON.stringify(info, null, 2));
-            console.log(info);
-          " "$FILE"
 
       - name: Ensure draft release exists
         shell: bash
@@ -104,7 +81,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           shopt -s nullglob
-          # Setup + latest.yml + blockmap are one atomic auto-update bundle.
+          # Setup + latest.yml are one atomic auto-update bundle.
           # The portable ZIP is retained for manual downloads only.
           files=(
             release/*.zip
@@ -112,7 +89,6 @@ jobs:
             release/latest*.yml
             release/beta*.yml
             release/alpha*.yml
-            release/*.blockmap
           )
           if [ ${#files[@]} -eq 0 ]; then
             echo "::error::No build artifacts found in release/"

@@ -5,9 +5,11 @@ type SwitchProps = {
   id?: string
   size?: 'sm' | 'md'
   className?: string
+  /** accessible name when no visible <label> wraps the switch */
+  ariaLabel?: string
 }
 
-export function Switch({ checked, onChange, disabled, id, size = 'md', className = '' }: SwitchProps) {
+export function Switch({ checked, onChange, disabled, id, size = 'md', className = '', ariaLabel }: SwitchProps) {
   const track = size === 'sm' ? 'app-switch-sm' : 'app-switch-md'
   const knob = size === 'sm' ? 'app-switch-knob-sm' : 'app-switch-knob-md'
 
@@ -17,6 +19,7 @@ export function Switch({ checked, onChange, disabled, id, size = 'md', className
       role="switch"
       id={id}
       aria-checked={checked}
+      aria-label={ariaLabel}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={`app-switch ${track} ${checked ? 'app-switch-on' : ''} ${className}`}

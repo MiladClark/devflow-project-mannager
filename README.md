@@ -17,7 +17,8 @@ all without leaving the window.
 
 <br />
 
-![Built with Electron](https://img.shields.io/badge/Electron-43-47848F?logo=electron&logoColor=white)
+![Built with Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-backend-000000?logo=rust&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
@@ -98,11 +99,31 @@ _Add your screenshots here_
   **open in VS Code / Cursor** (or your own editor command).
 - System **tray**, desktop **notifications**, close-to-tray, launch-at-login, and
   start-minimized.
-- A crisp, frameless dark UI.
+- A crisp, frameless UI with eight themes — including **Calm**, an eye-friendly soft
+  light / soft dark palette — plus a **System** mode that follows Windows.
+- An **account menu** in the header (hover the avatar) with plan details, quick
+  appearance and app settings, update check and sign-in/out.
+
+### 🌐 Network control
+- **Every app's traffic, live** — per-app download/upload speed, totals and
+  connections, plus every network adapter with its speed, latency and internet status.
+- **Adapters** — turn Ethernet / Wi-Fi / cellular / VPN adapters on and off, choose the
+  primary connection, and run a per-adapter speed test.
+- **Per-app policies** — block an app from the internet, cap its download and upload
+  speed, set its bandwidth priority, and pin it to a specific connection when several
+  are attached (with automatic fallback).
+- **Rules & automation** — decide *when* things change: when an app downloads faster
+  than X for N seconds, on a schedule, while a game is running, when a connection loses
+  internet, or after a data cap. Example: Steam stays on the light connection while you
+  play and moves to the fast one as soon as a big update starts.
+- Powered by **devflow-netd**, a small background Windows service (installed once with
+  an administrator prompt). Full control uses the signed WinDivert driver; if that driver
+  is missing or blocked by antivirus, a built-in Windows mode still provides live stats,
+  blocking and upload limits.
 
 ### 🔄 Effortless updates
-- **Installer-based auto-update** — Setup installations use the supported
-  `electron-updater` + NSIS flow. DevFlow downloads the release installer in the
+- **Installer-based auto-update** — Setup installations use the built-in updater
+  (Rust) + NSIS flow. DevFlow downloads the release installer in the
   background, verifies the SHA-512 metadata generated with that installer, installs
   it in place, and relaunches automatically.
 
@@ -151,30 +172,39 @@ Manage your plan at **[devtune.app](https://devtune.app)**.
 
 | Layer | Tech |
 | --- | --- |
-| Shell | **Electron 43** (custom frameless window, tray, notifications) |
+| Shell | **Tauri 2** (WebView2, custom frameless window, tray, notifications) |
+| Backend | **Rust** workspace (tokio) — see `crates/` |
+| Network engine | **devflow-netd** Windows service — WinDivert 2.2 or native ETW + QoS + Windows Firewall |
 | UI | **React 19**, **React Router 7**, **Tailwind CSS 4**, **Zustand 5**, **Recharts 3**, **Lucide** |
-| Terminal | **node-pty** + **@xterm/xterm** |
-| Build | **Vite 8** (Rolldown), **TypeScript 7**, **electron-builder 26** |
-| Updates | `electron-updater` + per-user NSIS via GitHub Releases; policy from DevTune API |
+| Terminal | **portable-pty** (ConPTY) + **@xterm/xterm** |
+| Build | **Vite 8** (Rolldown), **TypeScript 7**, **Cargo**, Tauri NSIS bundler |
+| Updates | Rust updater + per-user NSIS via GitHub Releases (`latest.yml`); policy from DevTune API |
 
 ---
 
 ## 👩‍💻 Development
 
-**Requirements:** Node.js 22+ and npm.
+**Requirements:** Node.js 22+, npm, and Rust (stable, MSVC — install with `rustup`).
 
 ```bash
 # install dependencies
 npm install
 
-# run in dev (Vite + Electron with hot reload)
+# run in dev (Vite + Tauri with hot reload; Rust rebuilds on change)
 npm run dev
 
-# type-check
-npm run typecheck
+# renderer only, in a browser, with a mock backend
+npm run dev:web
 
-# production build (renderer + main + preload)
-npm run build
+# type-check + Rust tests
+npm run typecheck
+npm test
+
+# network-control driver files (optional; Defender may ask you to allow them)
+npm run fetch:windivert
+
+# release build (NSIS installer + portable zip + update feed into release/)
+npm run package
 ```
 
 ### Handy scripts
@@ -182,31 +212,40 @@ npm run build
 | Script | What it does |
 | --- | --- |
 | `npm run dev` | Launch the app with hot reload. |
-| `npm run build` | Type-check and build the renderer, main, and preload. |
-| `npm run package` | Produce the portable app in `devflow/`. |
-| `npm run package:zip` | Zip the portable build for distribution. |
-| `npm run build-icon` | Regenerate app icons from source art. |
+| `npm run dev:web` | Preview the renderer in a browser with the mock API. |
+| `npm test` | Run all Rust tests (`cargo test --workspace`). |
+| `npm run package` | Build `devflow-netd` + the Tauri installer, portable zip and `latest.yml` into `release/`. |
+| `npm run fetch:windivert` | Download the WinDivert 2.2.2 driver files into `src-tauri/resources/`. |
+| `npx tauri icon <png>` | Regenerate app icons. |
 
 ---
 
 ## 🏗️ Architecture
 
 ```
-electron/            # main process (Node side)
-├── main.ts          # app lifecycle, window, tray, startup
-├── preload.ts       # secure IPC bridge (contextIsolation)
-├── ipc/             # feature handlers: projects, runner, terminal,
-│                    #   docker, compose, git, health, build, updates, …
-└── lib/             # core logic: framework detection, licensing,
-                     #   updater, stats, ports, store, tray, …
+src-tauri/           # Tauri shell: window, tray, toasts, the ipc_invoke command
+crates/              # Rust backend (Cargo workspace)
+├── core/            #   host trait, event bus, IPC registry, store, process helpers
+├── sys/             #   tools, package managers, node versions, ports, process stats
+├── projects/        #   projects, editor, env files, backup, connections, docker, git
+├── runner/          #   dev servers, logs, terminal (ConPTY), health, compose, stats
+├── scaffold/        #   new-project scaffolder, tool installs, db services
+├── build/           #   Build & Setup wizard backend
+├── account/         #   licensing/OAuth, updater, local HTTPS proxy
+├── net/ netsys/     #   network control (app side) + Windows networking helpers
+├── netproto/        #   network types + service pipe protocol
+└── netd/            #   devflow-netd: privileged service (WinDivert/ETW engine, rules)
 
 src/                 # renderer (React)
 ├── pages/           # Dashboard, Projects, Build & Setup, Logs,
 │                    #   System Health, Database, Connections, …
 ├── components/      # UI building blocks
 ├── state/           # Zustand store
-└── lib/             # renderer helpers (ipc, theme, nav, guest, …)
+└── lib/             # renderer helpers (ipc + tauri-bridge, theme, nav, guest, …)
 ```
+
+The renderer reaches Rust through `src/lib/tauri-bridge.ts`, which exposes the same
+`window.api` the old Electron preload did. See `docs/RUST_PORT.md`.
 
 Renderer routes are **code-split** so the app paints fast — heavy chunks (charts,
 terminal) load only when their screen is opened.
@@ -225,8 +264,8 @@ git tag v0.1.22
 git push origin v0.1.22
 ```
 
-CI builds the portable ZIP and the NSIS Setup together with `latest.yml` and its
-differential blockmap, validates that bundle, publishes it as one GitHub Release, and
+CI builds `devflow-netd`, the portable ZIP and the NSIS Setup together with
+`latest.yml`, validates that bundle, publishes it as one GitHub Release, and
 then registers release policy with the DevTune API. Setup installations receive the
 update automatically on their next launch.
 
@@ -311,11 +350,30 @@ Made with ⚡ by **[DevTune](https://devtune.app)**
 - **ادیتورِ Env** برای فایل‌های `.env`، نمایشگرِ یکپارچه‌ی **Logs** و بازکردنِ یک‌کلیکی در
   **VS Code / Cursor** (یا دستورِ ادیتورِ دلخواهِ خودت).
 - **tray** سیستم، **اعلان‌های** دسکتاپ، close-to-tray، اجرا هنگام بوت و شروعِ مینیمایز.
-- یک رابطِ تیره‌ی frameless و تمیز.
+- یک رابطِ frameless و تمیز با هشت تم — از جمله **Calm** با رنگ‌بندیِ روشن و تیره‌ی نرم که
+  چشم را اذیت نمی‌کند — و حالت **System** که از ویندوز پیروی می‌کند.
+- **منوی حساب کاربری** در هدر (روی آواتار هاور کن) با جزئیات پلن، تنظیماتِ سریعِ ظاهر و
+  اپ، بررسی آپدیت و ورود/خروج.
+
+### 🌐 کنترل شبکه
+- **ترافیکِ زنده‌ی هر اپ** — سرعت دانلود/آپلود، مجموع مصرف و اتصال‌های هر برنامه، به‌علاوه‌ی
+  همه‌ی آداپتورها با سرعت، تأخیر و وضعیتِ اینترنت.
+- **آداپتورها** — روشن/خاموش کردنِ Ethernet / Wi-Fi / سیم‌کارت / VPN، انتخابِ اینترنتِ
+  اصلی و تست سرعتِ هر آداپتور.
+- **سیاستِ هر اپ** — قطعِ دسترسیِ اینترنت، محدود کردنِ سرعتِ دانلود و آپلود، اولویتِ
+  پهنای باند، و انتخابِ اینکه هر اپ از کدام اینترنت استفاده کند (با سوییچِ خودکار در صورتِ قطعی).
+- **قوانین و اتوماسیون** — تعیین کن *کِی* تغییر کند: وقتی اپ بیش از X برای N ثانیه دانلود
+  می‌کند، طبقِ زمان‌بندی، وقتی یک بازی در حالِ اجراست، وقتی اینترنتی قطع می‌شود یا بعد از
+  سقفِ حجم. مثال: استیم هنگامِ بازی روی اینترنتِ ضعیف می‌ماند و به‌محضِ شروعِ آپدیت یا
+  دانلودِ بزرگ به اینترنتِ قوی منتقل می‌شود.
+- مبتنی بر **devflow-netd**، یک سرویسِ کوچکِ ویندوزی (یک بار با تأییدِ مدیر نصب می‌شود).
+  کنترلِ کامل از درایورِ امضاشده‌ی WinDivert استفاده می‌کند؛ اگر درایور نباشد یا آنتی‌ویروس
+  آن را مسدود کند، حالتِ داخلیِ ویندوز همچنان آمارِ زنده، مسدودسازی و محدودیتِ آپلود را
+  فراهم می‌کند.
 
 ### 🔄 آپدیتِ بی‌دردسر
-- **آپدیت استاندارد با نصب‌کننده** — نسخه‌ای که با Setup نصب شده از مسیر رسمی
-  `electron-updater` و NSIS به‌روزرسانی می‌شود؛ نصب‌کننده در پس‌زمینه دانلود، با
+- **آپدیت استاندارد با نصب‌کننده** — نسخه‌ای که با Setup نصب شده از مسیرِ
+  آپدیت‌کننده‌ی داخلی (Rust) و NSIS به‌روزرسانی می‌شود؛ نصب‌کننده در پس‌زمینه دانلود، با
   متادیتای SHA-512 همان release تأیید، درجا نصب و سپس اپ دوباره اجرا می‌شود.
 
 ---
@@ -362,30 +420,39 @@ Made with ⚡ by **[DevTune](https://devtune.app)**
 
 | لایه | فناوری |
 | --- | --- |
-| پوسته | **Electron 43** (پنجره‌ی frameless سفارشی، tray، اعلان‌ها) |
+| پوسته | **Tauri 2** (WebView2، پنجره‌ی frameless سفارشی، tray، اعلان‌ها) |
+| بک‌اند | ورک‌اسپیسِ **Rust** (tokio) — پوشه‌ی `crates/` |
+| موتور شبکه | سرویسِ ویندوزیِ **devflow-netd** — WinDivert 2.2 یا حالتِ داخلیِ ETW + QoS + فایروال ویندوز |
 | رابط | **React 19**، **React Router 7**، **Tailwind CSS 4**، **Zustand 5**، **Recharts 3**، **Lucide** |
-| ترمینال | **node-pty** + **@xterm/xterm** |
-| بیلد | **Vite 8** (Rolldown)، **TypeScript 7**، **electron-builder 26** |
-| آپدیت | `electron-updater` و NSIS کاربرمحور روی GitHub Releases؛ سیاست از API دیوتیون |
+| ترمینال | **portable-pty** (ConPTY) + **@xterm/xterm** |
+| بیلد | **Vite 8** (Rolldown)، **TypeScript 7**، **Cargo**، باندلرِ NSIS تائوری |
+| آپدیت | آپدیت‌کننده‌ی Rust و NSIS کاربرمحور روی GitHub Releases (`latest.yml`)؛ سیاست از API دیوتیون |
 
 ---
 
 ## 👩‍💻 توسعه
 
-**نیازمندی‌ها:** Node.js نسخه‌ی ۲۲ به بالا و npm.
+**نیازمندی‌ها:** Node.js نسخه‌ی ۲۲ به بالا، npm و Rust (نسخه‌ی stable با MSVC — نصب با `rustup`).
 
 ```bash
 # نصب وابستگی‌ها
 npm install
 
-# اجرا در حالت dev (ویت + الکترون با hot reload)
+# اجرا در حالت dev (ویت + تائوری با hot reload؛ Rust با هر تغییر دوباره بیلد می‌شود)
 npm run dev
 
-# بررسی تایپ
-npm run typecheck
+# فقط رابط، در مرورگر و با بک‌اندِ شبیه‌سازی‌شده
+npm run dev:web
 
-# بیلدِ پروداکشن (renderer + main + preload)
-npm run build
+# بررسی تایپ + تست‌های Rust
+npm run typecheck
+npm test
+
+# فایل‌های درایورِ کنترلِ شبکه (اختیاری؛ ممکن است Defender اجازه بخواهد)
+npm run fetch:windivert
+
+# بیلدِ ریلیز (نصب‌کننده‌ی NSIS + زیپ پرتابل + فیدِ آپدیت در release/)
+npm run package
 ```
 
 ### اسکریپت‌های کاربردی
@@ -393,23 +460,29 @@ npm run build
 | اسکریپت | کارش |
 | --- | --- |
 | `npm run dev` | اجرای اپ با hot reload. |
-| `npm run build` | بررسی تایپ و بیلدِ renderer، main و preload. |
-| `npm run package` | ساختِ اپِ پرتابل در پوشه‌ی `devflow/`. |
-| `npm run package:zip` | zip کردنِ بیلدِ پرتابل برای توزیع. |
-| `npm run build-icon` | بازسازیِ آیکون‌های اپ از آرتِ منبع. |
+| `npm run dev:web` | پیش‌نمایشِ رابط در مرورگر با API شبیه‌سازی‌شده. |
+| `npm test` | اجرای همه‌ی تست‌های Rust (`cargo test --workspace`). |
+| `npm run package` | بیلدِ `devflow-netd` و نصب‌کننده‌ی تائوری، زیپ پرتابل و `latest.yml` در `release/`. |
+| `npm run fetch:windivert` | دانلودِ فایل‌های درایور WinDivert 2.2.2 در `src-tauri/resources/`. |
+| `npx tauri icon <png>` | بازسازیِ آیکون‌های اپ. |
 
 ---
 
 ## 🏗️ معماری
 
 ```
-electron/            # پروسه‌ی main (سمت Node)
-├── main.ts          # چرخه‌ی حیات اپ، پنجره، tray، استارتاپ
-├── preload.ts       # پلِ امنِ IPC (contextIsolation)
-├── ipc/             # هندلرهای امکانات: projects، runner، terminal،
-│                    #   docker، compose، git، health، build، updates، …
-└── lib/             # منطقِ اصلی: تشخیص فریم‌ورک، لایسنس،
-                     #   updater، stats، ports، store، tray، …
+src-tauri/           # پوسته‌ی تائوری: پنجره، tray، اعلان‌ها، فرمانِ ipc_invoke
+crates/              # بک‌اندِ Rust (ورک‌اسپیسِ Cargo)
+├── core/            #   رابطِ میزبان، گذرگاهِ رویداد، رجیستریِ IPC، استور، پروسه‌ها
+├── sys/             #   ابزارها، پکیج‌منیجرها، نسخه‌ی نود، پورت‌ها، آمارِ پروسه
+├── projects/        #   پروژه‌ها، ادیتور، env، بکاپ، اتصال‌ها، داکر، گیت
+├── runner/          #   سرورهای dev، لاگ، ترمینال (ConPTY)، سلامت، compose، آمار
+├── scaffold/        #   ساختِ پروژه‌ی جدید، نصبِ ابزار، سرویس‌های دیتابیس
+├── build/           #   بک‌اندِ Build & Setup
+├── account/         #   لایسنس/OAuth، آپدیت‌کننده، پراکسیِ HTTPS محلی
+├── net/ netsys/     #   کنترلِ شبکه (سمتِ اپ) + کمکی‌های شبکه‌ی ویندوز
+├── netproto/        #   انواعِ شبکه + پروتکلِ پایپِ سرویس
+└── netd/            #   devflow-netd: سرویسِ دسترسی‌بالا (موتور WinDivert/ETW، قوانین)
 
 src/                 # renderer (ری‌اکت)
 ├── pages/           # Dashboard، Projects، Build & Setup، Logs،
@@ -435,7 +508,7 @@ git tag v0.1.22
 git push origin v0.1.22
 ```
 
-سپس CI زیپ پرتابل، Setup نوع NSIS، فایل `latest.yml` و blockmap را با هم می‌سازد و
+سپس CI سرویسِ `devflow-netd`، زیپ پرتابل، Setup نوع NSIS و فایل `latest.yml` را با هم می‌سازد و
 اعتبارسنجی می‌کند، به‌عنوان یک GitHub Release منتشر می‌کند و بعد سیاست release را در API
 دیوتیون ثبت می‌کند. نصب‌های Setup در اجرای بعدی آپدیت را خودکار دریافت می‌کنند.
 

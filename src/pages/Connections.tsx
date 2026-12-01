@@ -73,7 +73,7 @@ function Field({ label, children, hint }: { label: string; children: React.React
     <div>
       <label className="mb-1.5 block text-xs font-medium text-slate-400">{label}</label>
       {children}
-      {hint && <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">{hint}</p>}
+      {hint && <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">{hint}</p>}
     </div>
   )
 }
@@ -131,7 +131,7 @@ function ConnectionListItem({
               {projectName}
             </span>
           ) : (
-            <span className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-600">Not attached</span>
+            <span className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-500">Not attached</span>
           )}
         </div>
       </div>
@@ -355,7 +355,7 @@ export function Connections() {
                 <Container size={15} className="text-slate-500" />
                 <h3 className="text-xs font-semibold tracking-wider text-slate-400 uppercase">Import from Docker</h3>
               </div>
-              <p className="mb-3 text-[11px] leading-relaxed text-slate-600">
+              <p className="mb-3 text-[11px] leading-relaxed text-slate-500">
                 Pull host, port and credentials from a running database container.
               </p>
               <div className="flex flex-col gap-2">
@@ -673,7 +673,7 @@ export function Connections() {
             <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
               <Plug size={36} className="text-slate-700" />
               <p className="text-sm font-medium text-slate-400">Select a connection</p>
-              <p className="max-w-sm text-xs leading-relaxed text-slate-600">
+              <p className="max-w-sm text-xs leading-relaxed text-slate-500">
                 Choose one from the list on the left, or create a new connection to get started.
               </p>
               <button

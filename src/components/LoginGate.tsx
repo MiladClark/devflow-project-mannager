@@ -58,7 +58,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
   if (access === null) {
     return (
       <FramelessChrome>
-        <div className="flex h-full items-center justify-center bg-bg">
+        <div className="app-screen flex h-full items-center justify-center bg-bg">
           <Loader2 className="animate-spin text-accent" size={32} />
         </div>
       </FramelessChrome>
@@ -68,7 +68,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
   if (!access) {
     return (
       <FramelessChrome>
-        <div className="flex h-full flex-col items-center justify-center gap-6 bg-bg px-6 text-center">
+        <div className="app-screen flex h-full flex-col items-center justify-center gap-6 bg-bg px-6 text-center">
           <img src={logoBlue} alt="DevFlow" className="h-16 w-16" draggable={false} />
           <div>
             <h1 className="text-2xl font-bold text-white">DevFlow Manager</h1>
@@ -86,7 +86,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
             {busy ? <Loader2 size={18} className="animate-spin" /> : <LogIn size={18} />}
             Sign in with DevTune
           </button>
-          <p className="text-xs text-slate-600">Your browser will open to authorize this device.</p>
+          <p className="text-xs text-slate-500">Your browser will open to authorize this device.</p>
           <button
             type="button"
             onClick={continueAsGuest}
@@ -95,7 +95,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
           >
             Continue without signing in
           </button>
-          <p className="max-w-sm text-[11px] leading-relaxed text-slate-600">
+          <p className="max-w-sm text-[11px] leading-relaxed text-slate-500">
             Guest mode shows the dashboard only. Choose any menu item to return here and sign in.
           </p>
         </div>

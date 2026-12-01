@@ -278,7 +278,7 @@ export function NewProject() {
           {pluginChoices.length > 0 && (
             <div>
               <p className="mb-1 text-xs font-semibold tracking-wider text-slate-500 uppercase">Add-ons &amp; Plugins</p>
-              <p className="mb-3 text-xs text-slate-600">
+              <p className="mb-3 text-xs text-slate-500">
                 Optional packages installed after the project scaffold. Availability depends on your framework and CMS.
               </p>
               <div className="grid grid-cols-2 gap-3">
@@ -338,7 +338,7 @@ export function NewProject() {
                   )
                 })}
               </div>
-              <p className="mt-2 text-xs text-slate-600">
+              <p className="mt-2 text-xs text-slate-500">
                 DevFlow uses this manager for the project scaffold, dependencies, add-ons, scripts, and health checks.
               </p>
             </div>
@@ -356,7 +356,7 @@ export function NewProject() {
                   scaffoldVersionValid ? 'border-edge focus:border-accent/60' : 'border-rose-500/60'
                 }`}
               />
-              <p className={`mt-1 text-xs ${scaffoldVersionValid ? 'text-slate-600' : 'text-rose-400'}`}>
+              <p className={`mt-1 text-xs ${scaffoldVersionValid ? 'text-slate-500' : 'text-rose-400'}`}>
                 {scaffoldVersionValid
                   ? 'Use latest, a major version, an exact version, or a release tag. DevFlow pins the selected create tool.'
                   : 'Use letters, numbers, dots, dashes, or underscores only.'}

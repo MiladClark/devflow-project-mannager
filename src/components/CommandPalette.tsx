@@ -12,6 +12,9 @@ import {
   Palette,
   Moon,
   Sun,
+  Monitor,
+  Keyboard,
+  Network,
   CornerDownLeft,
   Search,
 } from 'lucide-react'
@@ -20,7 +23,8 @@ import { useGuestLock } from '../lib/guest'
 import { useBuildNavigation } from '../lib/buildNav'
 import { api } from '../lib/ipc'
 import { PAGES } from '../lib/nav'
-import { THEMES, applyTheme, getThemeChoice } from '../lib/theme'
+import { THEMES, getThemeChoice, setThemeChoice } from '../lib/theme'
+import { openShortcutHelp } from '../lib/app-events'
 
 interface Command {
   key: string
@@ -132,6 +136,13 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       perform: () => navigate('/account'),
     })
     cmds.push({
+      key: 'network-control',
+      group: 'Actions',
+      label: 'Open network control',
+      icon: <Network size={14} />,
+      perform: () => navigate('/network'),
+    })
+    cmds.push({
       key: 'export-backup',
       group: 'Actions',
       label: 'Export backup',
@@ -159,22 +170,31 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         perform: () => navigate(pg.to),
       })
     }
-    const choice = getThemeChoice()
     for (const t of THEMES) {
       cmds.push({
         key: `theme-${t.id}`,
         group: 'Theme',
         label: `Theme: ${t.name}`,
         icon: <Palette size={14} />,
-        perform: () => applyTheme({ ...getThemeChoice(), theme: t.id }),
+        perform: () => setThemeChoice({ theme: t.id }),
       })
     }
+    const mode = getThemeChoice().mode
+    const modes = [
+      { id: 'light' as const, label: 'Switch to light mode', icon: <Sun size={14} /> },
+      { id: 'dark' as const, label: 'Switch to dark mode', icon: <Moon size={14} /> },
+      { id: 'system' as const, label: 'Follow system color mode', icon: <Monitor size={14} /> },
+    ]
+    for (const m of modes) {
+      if (m.id === mode) continue
+      cmds.push({ key: `mode-${m.id}`, group: 'Theme', label: m.label, icon: m.icon, perform: () => setThemeChoice({ mode: m.id }) })
+    }
     cmds.push({
-      key: 'mode-toggle',
-      group: 'Theme',
-      label: choice.mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
-      icon: choice.mode === 'dark' ? <Sun size={14} /> : <Moon size={14} />,
-      perform: () => applyTheme({ ...getThemeChoice(), mode: getThemeChoice().mode === 'dark' ? 'light' : 'dark' }),
+      key: 'shortcuts',
+      group: 'Actions',
+      label: 'Show keyboard shortcuts',
+      icon: <Keyboard size={14} />,
+      perform: () => openShortcutHelp(),
     })
     return cmds
   }, [projects, runtime, navigate, open]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -213,11 +233,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   let lastGroup = ''
 
   return (
-    <div
-      className="fixed inset-0 z-[90] flex items-start justify-center bg-black/50 pt-[15vh]"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-    >
-      <div className="animate-pop-in w-full max-w-xl overflow-hidden rounded-xl border border-edge bg-panel shadow-2xl">
+    <div className="fixed inset-0 z-[90] flex items-start justify-center px-4 pt-[15vh]" role="presentation">
+      <div className="app-scrim absolute inset-0" onMouseDown={() => onClose()} aria-hidden />
+      <div role="dialog" aria-modal="true" aria-label="Command palette" className="app-frost-popover app-dialog animate-pop-in relative w-full max-w-xl overflow-hidden rounded-2xl border border-edge shadow-2xl">
         <div className="relative border-b border-edge">
           <Search size={15} className="pointer-events-none absolute top-3.5 left-4 text-slate-500" />
           <input

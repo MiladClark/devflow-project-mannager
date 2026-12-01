@@ -4,6 +4,7 @@ import { SearchBox } from './SearchBox'
 import { NotificationBell } from './NotificationBell'
 import { DevTuneWebsiteButton } from './DevTuneWebsiteButton'
 import { WindowControls } from './WindowControls'
+import { AccountMenu } from './AccountMenu'
 import { api } from '../lib/ipc'
 import { useGuestLock } from '../lib/guest'
 import { useEntitlements } from '../lib/entitlements'
@@ -27,7 +28,7 @@ export function TopBar() {
 
   return (
     <header
-      className={`relative z-20 flex h-16 shrink-0 items-center gap-3 overflow-visible border-b border-edge bg-panel2 ${frameless ? 'select-none px-4' : 'px-5'}`}
+      className={`app-topbar relative z-20 flex h-16 shrink-0 items-center gap-3 overflow-visible border-b border-edge bg-panel2 ${frameless ? 'select-none px-4' : 'px-5'}`}
     >
       {frameless && <div className="app-drag absolute inset-0 z-0" onDoubleClick={onTitleBarDoubleClick} aria-hidden />}
 
@@ -44,14 +45,6 @@ export function TopBar() {
         </div>
 
         <div className={`flex shrink-0 items-center gap-3 ${interactive}`}>
-          <div className="app-toolbar app-frost-control">
-            <div className="app-toolbar-item">
-              <DevTuneWebsiteButton />
-            </div>
-            <div className="app-toolbar-item">
-              <NotificationBell />
-            </div>
-          </div>
           <button
             onClick={() => {
               if (guardGuest()) return
@@ -63,6 +56,15 @@ export function TopBar() {
           >
             New Project <Plus size={16} />
           </button>
+          <div className="app-toolbar app-frost-control">
+            <div className="app-toolbar-item">
+              <DevTuneWebsiteButton />
+            </div>
+            <div className="app-toolbar-item">
+              <NotificationBell />
+            </div>
+          </div>
+          <AccountMenu />
         </div>
       </div>
 

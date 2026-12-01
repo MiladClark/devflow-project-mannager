@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FocusEvent as ReactFocusEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import { NavLink } from 'react-router-dom'
-import { GripVertical, Pin } from 'lucide-react'
-import type { NavGroup } from '../lib/nav'
+import { GripVertical, Pin, PinOff } from 'lucide-react'
 import { useGuestLock } from '../lib/guest'
 import { getSidebarPinned, setSidebarPinned } from '../lib/sidebar'
 import {
@@ -12,17 +19,15 @@ import {
   type SectionLayout,
 } from '../lib/sidebar-drag'
 import { getOrderedNavGroups, setNavGroupOrder } from '../lib/sidebar-nav-order'
-import { SidebarUserCard } from './SidebarUserCard'
 
+/** Hover intent — a pointer just passing across the rail must not pop it open. */
+const SIDEBAR_OPEN_DELAY_MS = 120
 const SIDEBAR_CLOSE_DELAY_MS = 250
 const DRAG_THRESHOLD_PX = 8
 
-function sidebarGroupStyle(index: number): CSSProperties {
-  return { '--sidebar-group-i': index } as CSSProperties
-}
-
-function sidebarItemStyle(index: number): CSSProperties {
-  return { '--sidebar-item-i': index } as CSSProperties
+/** Stagger index for the label/title reveal (CSS reads --sb-i). */
+function staggerStyle(index: number): CSSProperties {
+  return { '--sb-i': index } as CSSProperties
 }
 
 type DragSession = {
@@ -37,6 +42,11 @@ type DragSession = {
   dropIndex: number
 }
 
+/**
+ * Icon rail that expands on hover (overlaying the page, no layout shift) or
+ * stays open when pinned (reserves its width). Geometry is constant between
+ * states — icons never move; labels and group titles only fade/slide in.
+ */
 export function Sidebar() {
   const { guardGuest } = useGuestLock()
   const [pinned, setPinned] = useState(getSidebarPinned)
@@ -46,7 +56,9 @@ export function Sidebar() {
   const [dragOffsetY, setDragOffsetY] = useState(0)
   const [sectionShifts, setSectionShifts] = useState<Record<string, number>>({})
 
+  const asideRef = useRef<HTMLElement>(null)
   const pointerInside = useRef(false)
+  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isDragging = useRef(false)
   const dragSession = useRef<DragSession>({
@@ -63,9 +75,16 @@ export function Sidebar() {
   const sectionRefs = useRef(new Map<string, HTMLElement>())
 
   const expanded = pinned || hoverOpen
-  const footerItemIndex = groups.reduce((n, g) => n + g.pages.length, 0)
+  const overlay = hoverOpen && !pinned
 
   let itemIndex = 0
+
+  const clearOpenTimer = () => {
+    if (openTimer.current) {
+      clearTimeout(openTimer.current)
+      openTimer.current = null
+    }
+  }
 
   const clearCloseTimer = () => {
     if (closeTimer.current) {
@@ -84,9 +103,7 @@ export function Sidebar() {
   }, [pinned])
 
   const getSectionElements = useCallback(() => {
-    return groups
-      .map((g) => sectionRefs.current.get(g.id))
-      .filter((el): el is HTMLElement => el != null)
+    return groups.map((g) => sectionRefs.current.get(g.id)).filter((el): el is HTMLElement => el != null)
   }, [groups])
 
   const updateShifts = useCallback(
@@ -123,8 +140,9 @@ export function Sidebar() {
       session.dropIndex = -1
       isDragging.current = false
       resetDragVisuals()
+      if (!pointerInside.current) scheduleClose()
     },
-    [groups, resetDragVisuals],
+    [groups, resetDragVisuals, scheduleClose],
   )
 
   const resolveDropIndex = (clientY: number, session: DragSession): number => {
@@ -182,23 +200,56 @@ export function Sidebar() {
     const session = dragSession.current
     if (!session.active || e.pointerId !== session.pointerId) return
 
-    const finalDrop = session.dragging
-      ? (session.layout ? resolveDropIndex(e.clientY, session) : session.dropIndex)
-      : null
-    finishDrag(finalDrop)
-
+    const finalDrop = session.dragging ? (session.layout ? resolveDropIndex(e.clientY, session) : session.dropIndex) : null
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
+    finishDrag(finalDrop)
   }
 
   const onTitlePointerCancel = (e: ReactPointerEvent<HTMLElement>) => {
     const session = dragSession.current
     if (!session.active || e.pointerId !== session.pointerId) return
-    finishDrag(null)
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
+    finishDrag(null)
+  }
+
+  function onMouseEnter() {
+    pointerInside.current = true
+    clearCloseTimer()
+    if (pinned || hoverOpen) {
+      // already open — remember the hover so un-pinning keeps it as an overlay
+      setHoverOpen(true)
+      return
+    }
+    clearOpenTimer()
+    openTimer.current = setTimeout(() => {
+      openTimer.current = null
+      if (pointerInside.current) setHoverOpen(true)
+    }, SIDEBAR_OPEN_DELAY_MS)
+  }
+
+  function onMouseLeave() {
+    pointerInside.current = false
+    clearOpenTimer()
+    if (!isDragging.current) scheduleClose()
+  }
+
+  // keyboard users: tabbing into the rail opens it, tabbing out closes it
+  function onFocusIn(e: ReactFocusEvent<HTMLElement>) {
+    const target = e.target as HTMLElement
+    if (!target.matches(':focus-visible')) return
+    clearCloseTimer()
+    clearOpenTimer()
+    setHoverOpen(true)
+  }
+
+  function onFocusOut(e: ReactFocusEvent<HTMLElement>) {
+    const next = e.relatedTarget as Node | null
+    if (next && asideRef.current?.contains(next)) return
+    if (!pointerInside.current) scheduleClose()
   }
 
   useEffect(() => {
@@ -210,116 +261,106 @@ export function Sidebar() {
     }
   }, [pinned, scheduleClose])
 
-  useEffect(() => () => clearCloseTimer(), [])
-
-  const pinButton = (
-    <button
-      type="button"
-      className={`app-sidebar-rail-btn app-sidebar-pin-btn${pinned ? ' app-sidebar-rail-btn-active' : ''}`}
-      title={pinned ? 'Unpin sidebar' : 'Pin sidebar'}
-      aria-label={pinned ? 'Unpin sidebar' : 'Pin sidebar'}
-      aria-pressed={pinned}
-      onClick={() => setPinned((p) => !p)}
-    >
-      <Pin size={15} strokeWidth={1.75} />
-    </button>
+  useEffect(
+    () => () => {
+      clearCloseTimer()
+      clearOpenTimer()
+    },
+    [],
   )
 
   return (
-    <aside
-      className={`app-sidebar group/sidebar${expanded ? ' app-sidebar-expanded' : ''}${pinned ? ' app-sidebar-pinned' : ''}${dragId ? ' app-sidebar-reordering' : ''}`}
-      onMouseEnter={() => {
-        pointerInside.current = true
-        clearCloseTimer()
-        setHoverOpen(true)
-      }}
-      onMouseLeave={() => {
-        pointerInside.current = false
-        if (!isDragging.current) scheduleClose()
-      }}
-    >
-      <nav className="app-sidebar-nav" aria-label="Main navigation">
-        {groups.map((group, gi) => {
-          const isDragged = dragId === group.id
-          const shiftY = isDragged ? dragOffsetY : (sectionShifts[group.id] ?? 0)
-          const sectionStyle: CSSProperties = {
-            ...sidebarGroupStyle(gi),
-            transform: shiftY !== 0 ? `translateY(${shiftY}px)` : undefined,
-          }
+    <div className={`app-sidebar-slot${pinned ? ' app-sidebar-slot-pinned' : ''}`}>
+      <aside
+        ref={asideRef}
+        className={`app-sidebar${expanded ? ' app-sidebar-expanded' : ''}${pinned ? ' app-sidebar-pinned' : ''}${
+          overlay ? ' app-sidebar-overlay' : ''
+        }${dragId ? ' app-sidebar-reordering' : ''}`}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
+        onFocus={onFocusIn}
+        onBlur={onFocusOut}
+      >
+        <nav className="app-sidebar-nav" aria-label="Main navigation">
+          {groups.map((group, gi) => {
+            const isDragged = dragId === group.id
+            const shiftY = isDragged ? dragOffsetY : (sectionShifts[group.id] ?? 0)
+            const sectionStyle: CSSProperties = {
+              transform: shiftY !== 0 ? `translateY(${shiftY}px)` : undefined,
+            }
 
-          return (
-            <section
-              key={group.id}
-              ref={(el) => {
-                if (el) sectionRefs.current.set(group.id, el)
-                else sectionRefs.current.delete(group.id)
-              }}
-              className={`app-sidebar-section${isDragged ? ' app-sidebar-section-dragging' : ''}`}
-              style={sectionStyle}
-            >
-              {gi > 0 && <hr className="app-sidebar-divider app-sidebar-anim-item" style={sidebarGroupStyle(gi)} />}
-              <p
-                className="app-sidebar-group-title app-sidebar-anim-item"
-                style={sidebarGroupStyle(gi)}
-                onPointerDown={(e) => onTitlePointerDown(e, group.id)}
-                onPointerMove={onTitlePointerMove}
-                onPointerUp={onTitlePointerUp}
-                onPointerCancel={onTitlePointerCancel}
+            return (
+              <section
+                key={group.id}
+                ref={(el) => {
+                  if (el) sectionRefs.current.set(group.id, el)
+                  else sectionRefs.current.delete(group.id)
+                }}
+                className={`app-sidebar-section${isDragged ? ' app-sidebar-section-dragging' : ''}`}
+                style={sectionStyle}
+                aria-label={group.title}
               >
-                <GripVertical size={12} className="app-sidebar-drag-hint" aria-hidden />
-                {group.title}
-              </p>
-              <ul className="app-sidebar-links">
-                {group.pages.map(({ to, label, icon: Icon }) => {
-                  const linkIndex = itemIndex++
-                  return (
-                    <li key={to}>
-                      <NavLink
-                        to={to}
-                        end={to === '/'}
-                        title={label}
-                        onClick={(e) => {
-                          if (to !== '/' && guardGuest(e)) return
-                        }}
-                        className={({ isActive }) => `nav-link ${isActive ? 'nav-link-active' : ''}`}
-                      >
-                        <Icon size={18} className="shrink-0" strokeWidth={1.75} />
-                        <span
-                          className="app-sidebar-label app-sidebar-anim-item"
-                          style={sidebarItemStyle(linkIndex)}
+                <div
+                  className="app-sidebar-group-head"
+                  onPointerDown={(e) => onTitlePointerDown(e, group.id)}
+                  onPointerMove={onTitlePointerMove}
+                  onPointerUp={onTitlePointerUp}
+                  onPointerCancel={onTitlePointerCancel}
+                  title={expanded ? 'Drag to reorder' : undefined}
+                >
+                  {gi > 0 && <span className="app-sidebar-rail-mark" aria-hidden />}
+                  <span className="app-sidebar-group-title app-sidebar-fade" style={staggerStyle(gi * 3)}>
+                    {group.title}
+                    <GripVertical size={12} className="app-sidebar-drag-hint" aria-hidden />
+                  </span>
+                </div>
+                <ul className="app-sidebar-links">
+                  {group.pages.map(({ to, label, icon: Icon }) => {
+                    const linkIndex = itemIndex++
+                    return (
+                      <li key={to}>
+                        <NavLink
+                          to={to}
+                          end={to === '/'}
+                          title={expanded ? undefined : label}
+                          aria-label={label}
+                          onClick={(e) => {
+                            if (to !== '/' && guardGuest(e)) return
+                          }}
+                          className={({ isActive }) => `nav-link ${isActive ? 'nav-link-active' : ''}`}
                         >
-                          {label}
-                        </span>
-                      </NavLink>
-                    </li>
-                  )
-                })}
-              </ul>
-            </section>
-          )
-        })}
-      </nav>
+                          <Icon size={18} className="shrink-0" strokeWidth={1.75} />
+                          <span className="app-sidebar-label app-sidebar-fade" style={staggerStyle(linkIndex + gi + 1)}>
+                            {label}
+                          </span>
+                        </NavLink>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            )
+          })}
+        </nav>
 
-      <div className="app-sidebar-bottom">
-        <div className={`app-sidebar-profile${expanded ? '' : ' app-sidebar-profile-rail'}`}>
-          <SidebarUserCard expanded={expanded} onHoverStart={clearCloseTimer} />
+        <div className="app-sidebar-footer">
+          <button
+            type="button"
+            className={`app-sidebar-pin-row${pinned ? ' app-sidebar-pin-row-active' : ''}`}
+            title={expanded ? undefined : pinned ? 'Unpin sidebar' : 'Pin sidebar'}
+            aria-label={pinned ? 'Unpin sidebar' : 'Pin sidebar'}
+            aria-pressed={pinned}
+            onClick={() => setPinned((p) => !p)}
+          >
+            <span className="app-sidebar-pin-icon">
+              {pinned ? <PinOff size={15} strokeWidth={1.75} /> : <Pin size={15} strokeWidth={1.75} />}
+            </span>
+            <span className="app-sidebar-label app-sidebar-fade" style={staggerStyle(itemIndex + groups.length)}>
+              {pinned ? 'Unpin sidebar' : 'Keep sidebar open'}
+            </span>
+          </button>
         </div>
-        <div className={`app-sidebar-footer${expanded ? '' : ' app-sidebar-footer-rail'}`}>
-          {expanded ? (
-            <div className="app-sidebar-pin-row">
-              <span
-                className="app-sidebar-label app-sidebar-pin-label app-sidebar-anim-item"
-                style={sidebarItemStyle(footerItemIndex)}
-              >
-                Pin sidebar
-              </span>
-              {pinButton}
-            </div>
-          ) : (
-            pinButton
-          )}
-        </div>
-      </div>
-    </aside>
+      </aside>
+    </div>
   )
 }

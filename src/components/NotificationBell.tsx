@@ -4,6 +4,7 @@ import { Bell, CheckCircle2, XCircle, AlertTriangle, Info, Check, Trash2 } from 
 import { useNotifications, type NotifyLevel } from '../state/notifications'
 import { useGuestLock } from '../lib/guest'
 import { timeAgo } from '../lib/format'
+import { FloatingPortal, useAnchoredStyle } from './Floating'
 
 const ICON: Record<NotifyLevel, typeof CheckCircle2> = {
   success: CheckCircle2,
@@ -28,16 +29,27 @@ export function NotificationBell() {
   const clear = useNotifications((s) => s.clear)
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const panelStyle = useAnchoredStyle(ref, open, { placement: 'bottom-end', offset: 8 })
 
   const unread = items.filter((i) => !i.read).length
 
   useEffect(() => {
     if (!open) return
     function onClick(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+      const t = e.target as Node
+      if (ref.current?.contains(t) || panelRef.current?.contains(t)) return
+      setOpen(false)
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false)
     }
     window.addEventListener('mousedown', onClick)
-    return () => window.removeEventListener('mousedown', onClick)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onClick)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [open])
 
   function toggle() {
@@ -49,7 +61,7 @@ export function NotificationBell() {
   }
 
   return (
-    <div ref={ref} className={`relative ${open ? 'z-50' : 'z-0'}`}>
+    <div ref={ref} className="relative">
       <button
         onClick={toggle}
         title="Notifications"
@@ -64,7 +76,8 @@ export function NotificationBell() {
       </button>
 
       {open && (
-        <div className="app-frost-popover animate-pop-in absolute top-[calc(100%+6px)] right-0 z-50 w-80 overflow-hidden rounded-xl border border-edge shadow-2xl">
+        <FloatingPortal>
+        <div ref={panelRef} style={panelStyle} className="app-frost-popover animate-pop-in w-80 overflow-hidden rounded-2xl border border-edge shadow-2xl">
           <div className="flex items-center justify-between border-b border-edge px-4 py-2.5">
             <h4 className="text-sm font-semibold text-white">Notifications</h4>
             {items.length > 0 && (
@@ -97,7 +110,7 @@ export function NotificationBell() {
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium text-slate-200">{item.title}</p>
                       {item.message && <p className="mt-0.5 truncate text-xs text-slate-500">{item.message}</p>}
-                      <p className="mt-0.5 text-[10px] text-slate-600">{timeAgo(item.ts)}</p>
+                      <p className="mt-0.5 text-[10px] text-slate-500">{timeAgo(item.ts)}</p>
                     </div>
                     <button
                       onClick={(e) => {
@@ -114,6 +127,7 @@ export function NotificationBell() {
             )}
           </div>
         </div>
+        </FloatingPortal>
       )}
     </div>
   )

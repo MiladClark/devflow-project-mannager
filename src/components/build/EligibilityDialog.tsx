@@ -26,16 +26,13 @@ export function EligibilityDialog({
   }, [onClose])
 
   return (
-    <div
-      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-      role="presentation"
-    >
+    <div className="fixed inset-0 z-[95] flex items-center justify-center p-4" role="presentation">
+      <div className="app-scrim absolute inset-0" onMouseDown={() => onClose()} aria-hidden />
       <div
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="eligibility-title"
-        className="app-frost-popover w-full max-w-md animate-scale-in rounded-xl border border-rose-500/30 p-5 shadow-2xl"
+        className="app-frost-popover app-dialog relative w-full max-w-md animate-scale-in rounded-2xl border border-rose-500/30 p-5 shadow-2xl"
       >
         <div className="mb-4 flex items-start gap-3">
           <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-panel2 text-rose-400">

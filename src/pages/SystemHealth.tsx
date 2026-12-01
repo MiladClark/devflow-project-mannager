@@ -287,7 +287,7 @@ export function SystemHealth() {
         </div>
         </ContentReveal>
 
-        <p className="text-xs leading-relaxed text-slate-600">
+        <p className="text-xs leading-relaxed text-slate-500">
           Tip: For DevFlow-managed dev servers, prefer <Link to="/projects" className="text-accent hover:underline">Stop</Link> on
           the Projects page. Ending a process here force-kills its entire tree (same as Task Manager).
         </p>

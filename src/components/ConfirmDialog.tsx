@@ -13,13 +13,13 @@ const variantStyles = {
     icon: Trash2,
     iconCls: 'text-rose-400',
     ring: 'border-rose-500/30',
-    confirm: 'bg-rose-500/90 text-[#fff] hover:bg-rose-500',
+    confirm: 'bg-rose-600 text-[#fff] hover:bg-rose-700',
   },
   warning: {
     icon: AlertTriangle,
     iconCls: 'text-amber-400',
     ring: 'border-amber-500/30',
-    confirm: 'bg-amber-500/90 text-[#fff] hover:bg-amber-500',
+    confirm: 'bg-amber-500 text-[#1f1503] hover:bg-amber-400',
   },
 } as const
 
@@ -47,17 +47,16 @@ export function ConfirmDialog() {
   const Icon = styles.icon
 
   return (
-    <div
-      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
-      onMouseDown={(e) => e.target === e.currentTarget && answer(false)}
-      role="presentation"
-    >
+    <div className="fixed inset-0 z-[95] flex items-center justify-center p-4" role="presentation">
+      {/* scrim is a sibling (not a parent) of the dialog: a blurred parent would be the
+          dialog's backdrop root and its glass could not blur the page */}
+      <div className="app-scrim absolute inset-0" onMouseDown={() => answer(false)} aria-hidden />
       <div
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="confirm-title"
         aria-describedby="confirm-message"
-        className={`app-frost-popover w-full max-w-md animate-scale-in rounded-xl border p-5 shadow-2xl ${styles.ring}`}
+        className={`app-frost-popover app-dialog relative w-full max-w-md animate-scale-in rounded-2xl border p-5 shadow-2xl ${styles.ring}`}
       >
         <div className="mb-4 flex items-start gap-3">
           <div className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-panel2 ${styles.iconCls}`}>

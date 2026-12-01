@@ -1,0 +1,19 @@
+[package]
+name = "devflow-build"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+devflow-core.workspace = true
+devflow-sys.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+chrono.workspace = true
+sha2.workspace = true
+hex.workspace = true
+walkdir.workspace = true
+zip.workspace = true

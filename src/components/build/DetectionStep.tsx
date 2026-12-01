@@ -63,7 +63,7 @@ export function DetectionStep() {
       {detection.exclusions.length > 0 && (
         <div>
           <p className="mb-1 text-xs font-semibold tracking-wider text-slate-500 uppercase">Recommended exclusions detected</p>
-          <p className="mb-3 text-xs text-slate-600">
+          <p className="mb-3 text-xs text-slate-500">
             These files are usually not needed in the final installer or export package. Review the list before continuing.
           </p>
           <div className="flex flex-col gap-1.5">

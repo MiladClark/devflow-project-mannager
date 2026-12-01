@@ -26,7 +26,7 @@ export function OnboardingGate({ children }: { children: React.ReactNode }) {
   if (!loaded || !settings) {
     return (
       <FramelessChrome>
-        <div className="flex h-full items-center justify-center bg-bg">
+        <div className="app-screen flex h-full items-center justify-center bg-bg">
           <Loader2 className="animate-spin text-accent" size={32} />
         </div>
       </FramelessChrome>

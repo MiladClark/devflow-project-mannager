@@ -1,0 +1,90 @@
+[workspace]
+resolver = "2"
+members = [
+  "src-tauri",
+  "crates/*",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+authors = ["DevTune"]
+license = "UNLICENSED"
+
+[workspace.dependencies]
+devflow-core = { path = "crates/core" }
+devflow-sys = { path = "crates/sys" }
+devflow-projects = { path = "crates/projects" }
+devflow-runner = { path = "crates/runner" }
+devflow-scaffold = { path = "crates/scaffold" }
+devflow-build = { path = "crates/build" }
+devflow-account = { path = "crates/account" }
+devflow-netproto = { path = "crates/netproto" }
+devflow-net = { path = "crates/net" }
+devflow-netsys = { path = "crates/netsys" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+anyhow = "1"
+thiserror = "2"
+once_cell = "1"
+parking_lot = "0.12"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+regex = "1"
+dirs = "6"
+which = "8"
+log = "0.4"
+sysinfo = "0.37"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "gzip"] }
+portable-pty = "0.9"
+sha2 = "0.10"
+base64 = "0.22"
+hex = "0.4"
+walkdir = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+semver = "1"
+ed25519-dalek = "2"
+libloading = "0.8"
+windows-service = "0.8"
+socket2 = { version = "0.6", features = ["all"] }
+png = "0.18"
+windows = { version = "0.61", features = [
+  "Win32_Globalization",
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Threading",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Pipes",
+  "Win32_System_IO",
+  "Win32_Storage_FileSystem",
+  "Win32_Networking_WinSock",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Com",
+  "Win32_System_Registry",
+  "Win32_System_Services",
+  "Win32_System_SystemInformation",
+  "Win32_System_LibraryLoader",
+  "Win32_Storage_FileSystem",
+] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = 3
+strip = true
+panic = "unwind"
+
+[profile.dev]
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

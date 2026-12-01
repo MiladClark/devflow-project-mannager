@@ -20,6 +20,7 @@ const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m
 const NewProject = lazy(() => import('./pages/NewProject').then((m) => ({ default: m.NewProject })))
 const BuildSetup = lazy(() => import('./pages/BuildSetup').then((m) => ({ default: m.BuildSetup })))
 const SystemHealth = lazy(() => import('./pages/SystemHealth').then((m) => ({ default: m.SystemHealth })))
+const Network = lazy(() => import('./pages/Network').then((m) => ({ default: m.Network })))
 import { LoginGate } from './components/LoginGate'
 import { OnboardingGate } from './components/OnboardingGate'
 import { Splash } from './components/Splash'
@@ -32,6 +33,7 @@ import { ConfirmDialog } from './components/ConfirmDialog'
 import { PAGES } from './lib/nav'
 import { api } from './lib/ipc'
 import { useGuestLock } from './lib/guest'
+import { onOpenShortcutHelp } from './lib/app-events'
 
 function Layout() {
   const location = useLocation()
@@ -55,7 +57,7 @@ function Layout() {
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.isContentEditable ||
-          !!target.closest('.xterm'))
+          !!target.closest?.('.xterm'))
 
       if ((e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'k') || (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'p')) {
         e.preventDefault()
@@ -72,6 +74,12 @@ function Layout() {
         setHelpOpen((o) => !o)
         return
       }
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key === ',') {
+        e.preventDefault()
+        if (guardGuest()) return
+        navigate('/settings')
+        return
+      }
       if (e.ctrlKey && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
         if (guardGuest()) return
         const page = PAGES[Number(e.key) - 1]
@@ -84,6 +92,16 @@ function Layout() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [navigate, guardGuest])
+
+  // the account menu (TopBar) asks for the shortcut sheet owned here
+  useEffect(
+    () =>
+      onOpenShortcutHelp(() => {
+        setPaletteOpen(false)
+        setHelpOpen(true)
+      }),
+    [],
+  )
 
   // navigation pushed from the main process (tray menu, notification clicks)
   useEffect(() => {
@@ -114,6 +132,7 @@ function Layout() {
               <Route path="/projects/:id" element={<ProjectDetail />} />
               <Route path="/logs" element={<Logs />} />
               <Route path="/system" element={<SystemHealth />} />
+              <Route path="/network" element={<Network />} />
               <Route path="/database" element={<Database />} />
               <Route path="/connections" element={<Connections />} />
               <Route path="/tools" element={<AppsTools />} />

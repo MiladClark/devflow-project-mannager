@@ -1,0 +1,14 @@
+[package]
+name = "devflow-netsys"
+version.workspace = true
+edition.workspace = true
+description = "Windows networking helpers shared by the app (devflow-net) and the service (devflow-netd)"
+
+[dependencies]
+devflow-netproto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+windows.workspace = true
+socket2.workspace = true
+png.workspace = true

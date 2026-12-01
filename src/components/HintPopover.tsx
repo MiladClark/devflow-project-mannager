@@ -1,19 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
 import { CircleHelp, CheckCircle2, AlertTriangle, Lightbulb } from 'lucide-react'
 import { hints } from '../lib/hints'
+import { FloatingPortal, useAnchoredStyle } from './Floating'
 
 export function HintPopover({ hintKey }: { hintKey: string }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const panelStyle = useAnchoredStyle(ref, open, { placement: 'bottom-end', offset: 6, zIndex: 65 })
   const hint = hints[hintKey]
 
   useEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+      const t = e.target as Node
+      if (ref.current?.contains(t) || panelRef.current?.contains(t)) return
+      setOpen(false)
     }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
     document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [open])
 
   if (!hint) return null
@@ -33,9 +43,12 @@ export function HintPopover({ hintKey }: { hintKey: string }) {
       </button>
 
       {open && (
+        <FloatingPortal>
         <div
+          ref={panelRef}
+          style={panelStyle}
           onClick={(e) => e.stopPropagation()}
-          className="absolute top-7 right-0 z-30 w-80 cursor-default rounded-xl border border-edge bg-panel2 p-4 text-left shadow-2xl shadow-black/50"
+          className="app-frost-popover animate-pop-in w-80 cursor-default rounded-2xl border border-edge p-4 text-left shadow-2xl"
         >
           <p className="mb-3 text-sm font-bold text-white">{hint.title}</p>
 
@@ -57,11 +70,12 @@ export function HintPopover({ hintKey }: { hintKey: string }) {
             ))}
           </ul>
 
-          <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-cyan-400">
+          <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-accent">
             <Lightbulb size={13} /> Recommendation
           </p>
           <p className="text-xs leading-5 text-slate-300">{hint.recommendation}</p>
         </div>
+        </FloatingPortal>
       )}
     </div>
   )

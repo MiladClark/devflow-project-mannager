@@ -1,20 +1,16 @@
 @echo off
 REM ============================================================
-REM  DevFlow Manager - one-click release build
-REM  Builds the app and drops a versioned portable folder
-REM  ("DevFlow-Manager-<version>") next to the release ZIPs.
-REM
-REM  When run by double-click, you'll be asked:
-REM    [N] type a custom version   (e.g. 0.2.0, or just "12" for the patch)
-REM    [R] auto +1 patch bump      (default)
-REM    [S] same version            (rebuilds/overwrites the current release)
+REM  DevFlow Manager - one-click release build (Tauri / Rust)
+REM  Builds devflow-netd + the NSIS installer and writes to .\release:
+REM    DevFlow-Manager-Setup-<version>.exe, latest.yml,
+REM    devflow-<version>-win-x64.zip, manifest*.json
 REM
 REM  Usage:
 REM     build-release.bat
-REM     build-release.bat --same              (skip the prompt, rebuild in place)
-REM     build-release.bat --auto              (skip the prompt, auto +1)
-REM     build-release.bat --version 0.2.0     (skip the prompt, set exact version)
 REM     build-release.bat --out-dir "D:\releases"
+REM     build-release.bat --require-windivert
+REM  Prerequisites: Rust (rustup), Node.js, `npm ci`,
+REM  and `npm run fetch:windivert` for the network-control driver files.
 REM ============================================================
 setlocal
 cd /d "%~dp0"
@@ -23,7 +19,7 @@ echo.
 echo === Building DevFlow Manager release ===
 echo.
 
-call node scripts\make-release.mjs %*
+call node scripts\package-tauri.mjs %*
 set EXITCODE=%ERRORLEVEL%
 
 echo.

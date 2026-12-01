@@ -1,0 +1,24 @@
+[package]
+name = "devflow-netd"
+version.workspace = true
+edition.workspace = true
+description = "DevFlow network-control service: WinDivert packet engine, per-app limits/routing, rules, firewall blocking"
+
+[[bin]]
+name = "devflow-netd"
+path = "src/main.rs"
+
+[dependencies]
+devflow-netproto.workspace = true
+devflow-netsys.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+tokio.workspace = true
+parking_lot.workspace = true
+chrono.workspace = true
+libloading.workspace = true
+base64.workspace = true
+windows-service.workspace = true
+# Extra features on top of the workspace set (features are additive).
+windows = { workspace = true, features = ["Win32_Security_Authorization", "Win32_System_Diagnostics_Etw", "Win32_System_Time"] }

@@ -9,6 +9,7 @@ import {
   Settings as SettingsIcon,
   Activity,
   Package,
+  Network,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -24,7 +25,11 @@ export interface NavGroup {
   pages: NavPage[]
 }
 
-/** Sidebar groups — ordered by daily-use priority (workspace → system → data → app). */
+/**
+ * Sidebar groups — ordered by daily-use priority (workspace → system → data).
+ * Account and Settings moved to the account menu in the TopBar; they stay
+ * searchable through APP_PAGES below.
+ */
 export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'workspace',
@@ -41,6 +46,7 @@ export const NAV_GROUPS: NavGroup[] = [
     title: 'System',
     pages: [
       { label: 'System Health', to: '/system', icon: Activity },
+      { label: 'Network', to: '/network', icon: Network },
       { label: 'App and Tools', to: '/tools', icon: Wrench },
     ],
   },
@@ -52,15 +58,13 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Connections', to: '/connections', icon: Plug },
     ],
   },
-  {
-    id: 'app',
-    title: 'App',
-    pages: [
-      { label: 'Account', to: '/account', icon: KeyRound },
-      { label: 'Settings', to: '/settings', icon: SettingsIcon },
-    ],
-  },
+]
+
+/** Pages reachable from the account menu (not the sidebar). */
+export const APP_PAGES: NavPage[] = [
+  { label: 'Account', to: '/account', icon: KeyRound },
+  { label: 'Settings', to: '/settings', icon: SettingsIcon },
 ]
 
 /** Flat page list — SearchBox, command palette, Ctrl+1–9 shortcuts. */
-export const PAGES: NavPage[] = NAV_GROUPS.flatMap((g) => g.pages)
+export const PAGES: NavPage[] = [...NAV_GROUPS.flatMap((g) => g.pages), ...APP_PAGES]

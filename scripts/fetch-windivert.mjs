@@ -64,6 +64,18 @@ function check(name, file) {
   return hash
 }
 
+// The two runtime files are committed to the repo (official v2.2.2 binaries,
+// LGPL-3.0, license alongside). Microsoft Defender flags the release ZIP
+// itself (it bundles sample tools), which breaks downloads on CI runners and
+// dev machines — so when the committed files are present and match the pins,
+// verify them and stop here; the download is only a fallback.
+const runtime = ['WinDivert.dll', 'WinDivert64.sys']
+if (runtime.every((f) => existsSync(path.join(dest, f))) && !process.argv.includes('--force')) {
+  for (const f of runtime) check(f, path.join(dest, f))
+  console.log('fetch-windivert: committed driver files verified — nothing to download (use --force to re-download).')
+  process.exit(0)
+}
+
 if (process.platform !== 'win32') fail('Windows only (uses PowerShell Expand-Archive).')
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'windivert-'))

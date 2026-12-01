@@ -1,0 +1,7 @@
+# never line-ending-convert binaries
+*.dll binary
+*.sys binary
+*.exe binary
+*.ico binary
+*.icns binary
+*.png binary

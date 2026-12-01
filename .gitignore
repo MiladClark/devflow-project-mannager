@@ -11,7 +11,5 @@ devflow
 *.p12
 target
 src-tauri/gen
-# network driver + helper are fetched/built at package time
-src-tauri/resources/WinDivert.dll
-src-tauri/resources/WinDivert64.sys
+# network service helper is built at package time (WinDivert runtime files are committed)
 src-tauri/resources/devflow-netd.exe

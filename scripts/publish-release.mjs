@@ -21,11 +21,16 @@ const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
 const tag = `v${pkg.version}`
 
 function run(command, args, options = {}) {
+  // With `shell: true` (Windows) Node joins the arguments with spaces, so an
+  // argument like the tag message "DevFlow Manager v1.2.3" must be quoted or
+  // git sees three arguments ("fatal: too many arguments").
+  const shell = process.platform === 'win32'
+  if (shell) args = args.map((a) => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a))
   const result = spawnSync(command, args, {
     cwd: root,
     encoding: 'utf8',
     stdio: options.capture ? 'pipe' : 'inherit',
-    shell: process.platform === 'win32',
+    shell,
   })
   if (result.status !== 0) {
     if (options.capture) process.stderr.write(result.stderr || result.stdout || '')

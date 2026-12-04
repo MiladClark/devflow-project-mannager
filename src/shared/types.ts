@@ -499,6 +499,17 @@ export interface LicenseState {
   deviceLabel?: string
   /** days remaining for freeapp tier */
   daysRemaining?: number
+  /**
+   * How this computer may use DevFlow now: a paid license, the 15-day trial,
+   * or locked (trial over, no license). Set by the backend.
+   */
+  access?: 'licensed' | 'trial' | 'locked'
+  locked?: boolean
+  trial?: { startedAt: number; endsAt: number; daysLeft: number; active: boolean }
+  /** <server>/pricing/devflow */
+  pricingUrl?: string
+  /** The limits the backend enforces right now (Infinity is sent as 1_000_000). */
+  enforced?: Partial<import('./entitlements-map').EnforcedEntitlements>
 }
 
 export interface UpdateProgress {

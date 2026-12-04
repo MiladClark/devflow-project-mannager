@@ -33,6 +33,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { ShortcutHelp } from './components/ShortcutHelp'
 import { Toaster } from './components/Toaster'
 import { GuestBanner } from './components/GuestBanner'
+import { FeatureGate } from './components/FeatureGate'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { HostKeyDialog } from './components/servers/HostKeyDialog'
 import { PAGES } from './lib/nav'
@@ -137,12 +138,12 @@ function Layout() {
               <Route path="/projects/:id" element={<ProjectDetail />} />
               <Route path="/logs" element={<Logs />} />
               <Route path="/system" element={<SystemHealth />} />
-              <Route path="/network" element={<Network />} />
-              <Route path="/data" element={<DataExplorer />} />
-              <Route path="/containers" element={<Containers />} />
-              <Route path="/containers/:id" element={<ContainerDetail />} />
-              <Route path="/servers" element={<Servers />} />
-              <Route path="/servers/:id" element={<ServerDetail />} />
+              <Route path="/network" element={<FeatureGate feature="networkControl"><Network /></FeatureGate>} />
+              <Route path="/data" element={<FeatureGate feature="dataExplorer"><DataExplorer /></FeatureGate>} />
+              <Route path="/containers" element={<FeatureGate feature="containers"><Containers /></FeatureGate>} />
+              <Route path="/containers/:id" element={<FeatureGate feature="containers"><ContainerDetail /></FeatureGate>} />
+              <Route path="/servers" element={<FeatureGate feature="remoteServers"><Servers /></FeatureGate>} />
+              <Route path="/servers/:id" element={<FeatureGate feature="remoteServers"><ServerDetail /></FeatureGate>} />
               {/* the Data workspace replaced the old Database page — keep old links working */}
               <Route path="/database" element={<Navigate to="/data" replace />} />
               <Route path="/connections" element={<Connections />} />

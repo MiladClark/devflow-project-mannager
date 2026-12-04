@@ -17,8 +17,9 @@ use devflow_core::{emit, handle, json, Args, Value};
 use parking_lot::Mutex;
 use serde_json::Map;
 
-use crate::entitlements::{free_limits, guest_limits, map_entitlements};
+use crate::entitlements::{free_limits, map_entitlements};
 use crate::platform;
+use crate::trial::{self, TrialInfo};
 use crate::util::{self, js_number, js_truthy, parse_js_date_ms, put};
 
 type Obj = Map<String, Value>;
@@ -246,10 +247,43 @@ pub struct Env<'a> {
     pub app_version: String,
     pub device_label: String,
     pub verify: &'a dyn Fn(&str) -> Option<Obj>,
+    /// The local 15-day trial (see `trial.rs`).
+    pub trial: TrialInfo,
 }
 
-/// `getLicenseState()` as a pure function of the persisted state.
+/// Tiers the server gives to trial accounts. They open DevFlow only while the
+/// local trial runs, so signing in never stretches the 15 days.
+fn is_trial_tier(tier: &str) -> bool {
+    matches!(tier, "freeapp" | "trial")
+}
+
+/// `getLicenseState()` plus how this computer may use DevFlow right now:
+///   access "licensed"  a valid paid license token
+///          "trial"     inside the 15-day trial (signed in or not)
+///          "locked"    trial over and no paid license: nothing opens
 pub fn compute_state(st: &Obj, env: &Env) -> Value {
+    let mut v = compute_token_state(st, env);
+    let obj = v.as_object_mut().expect("state object");
+    let valid = obj.get("valid").and_then(Value::as_bool) == Some(true);
+    let tier = obj.get("tier").and_then(Value::as_str).unwrap_or("");
+    let paid = valid && !is_trial_tier(tier);
+    let access = if paid {
+        "licensed"
+    } else if env.trial.active {
+        "trial"
+    } else {
+        "locked"
+    };
+    obj.insert("access".into(), json!(access));
+    obj.insert("locked".into(), json!(access == "locked"));
+    obj.insert("trial".into(), serde_json::to_value(env.trial).unwrap_or(Value::Null));
+    obj.insert("pricingUrl".into(), json!(format!("{}/pricing/devflow", trim_trailing_slashes(&env.server_url))));
+    // The old browse-only guest mode is gone: everyone starts with the trial.
+    obj.insert("guestMode".into(), json!(false));
+    v
+}
+
+fn compute_token_state(st: &Obj, env: &Env) -> Value {
     let signed_in = truthy(st, "signedIn");
     let mut base = Obj::new();
     base.insert("activated".into(), json!(false));
@@ -319,15 +353,17 @@ pub fn compute_state(st: &Obj, env: &Env) -> Value {
 }
 
 /// `getEnforcedEntitlements()` for a computed state.
-pub fn enforced_entitlements(state: &Value, guest: bool) -> Entitlements {
-    if guest {
-        return guest_limits();
+pub fn enforced_entitlements(state: &Value) -> Entitlements {
+    match state.get("access").and_then(Value::as_str) {
+        Some("licensed") => map_entitlements(state.get("entitlements"), &plan_of(state)),
+        Some("trial") => Entitlements::full("trial"),
+        Some("locked") => Entitlements::locked(),
+        // a state without `access` (built by hand in tests)
+        _ if state.get("valid").and_then(Value::as_bool) == Some(true) => {
+            map_entitlements(state.get("entitlements"), &plan_of(state))
+        }
+        _ => free_limits(),
     }
-    if state.get("valid").and_then(Value::as_bool) != Some(true) {
-        return free_limits();
-    }
-    let plan = plan_of(state);
-    map_entitlements(state.get("entitlements"), &plan)
 }
 
 /// `s.plan ?? s.tier ?? 'pro'`
@@ -341,7 +377,13 @@ pub fn plan_of(state: &Value) -> String {
 
 /// `getLicenseState()` — also refreshes the cross-crate license snapshot.
 pub fn get_license_state() -> Value {
-    let (state, guest) = with_state(|st| {
+    let mut state = with_state(|st| {
+        let plain = st.get("trialStartedAt").and_then(Value::as_i64);
+        let trial = trial::status(plain);
+        if plain != Some(trial.started_at) {
+            st.insert("trialStartedAt".into(), json!(trial.started_at));
+            save(st);
+        }
         let server_url = normalize_server_url(get_str(st, "serverUrl"));
         let env = Env {
             now_ms: util::now_ms(),
@@ -349,17 +391,25 @@ pub fn get_license_state() -> Value {
             app_version: util::app_version(),
             device_label: platform::hostname(),
             verify: &verify_token,
+            trial,
         };
-        (compute_state(st, &env), truthy(st, "guestMode") && !truthy(st, "signedIn"))
+        compute_state(st, &env)
     });
-    publish(&state, guest);
+    let enforced = enforced_entitlements(&state);
+    if let Some(o) = state.as_object_mut() {
+        o.insert("enforced".into(), serde_json::to_value(&enforced).unwrap_or(Value::Null));
+    }
+    publish(&state, enforced);
     state
 }
 
-fn publish(state: &Value, guest: bool) {
+fn publish(state: &Value, entitlements: Entitlements) {
+    let locked = state.get("locked").and_then(Value::as_bool) == Some(true);
     devflow_core::license::publish(LicenseSnapshot {
-        entitlements: enforced_entitlements(state, guest),
-        guest,
+        entitlements,
+        // the crates' existing "guest" checks now mean "locked"
+        guest: locked,
+        locked,
         server_url: state.get("serverUrl").and_then(Value::as_str).unwrap_or_default().to_string(),
         state: state.clone(),
     });
@@ -374,14 +424,7 @@ pub fn broadcast_license_changed() -> Value {
 
 /// `getUpdateChannel()` input: entitlements when valid && activated, else free.
 pub fn update_entitlements() -> Entitlements {
-    let s = get_license_state();
-    let valid = s.get("valid").and_then(Value::as_bool) == Some(true);
-    let activated = s.get("activated").and_then(Value::as_bool) == Some(true);
-    if valid && activated {
-        map_entitlements(s.get("entitlements"), &plan_of(&s))
-    } else {
-        free_limits()
-    }
+    enforced_entitlements(&get_license_state())
 }
 
 // ---------------------------------------------------------------- server calls
@@ -395,11 +438,14 @@ pub fn friendly_error(code: Option<&Value>, status: u16) -> String {
         Some("no_active_license") => {
             Some("This account has no active license. Start a trial or purchase a plan on the website.")
         }
-        Some("seat_limit_reached") => {
-            Some("All device seats are in use. Free a device from your account page on the website.")
-        }
+        Some("seat_limit_reached") => Some(
+            "Every device on your plan is in use. Sign in again and pick a computer to sign out, or free one on the website under Account, Devices.",
+        ),
+        Some("no_license") => Some(
+            "You are signed in, but your free trial has ended and this account has no license yet. Get a license to keep using DevFlow.",
+        ),
         Some("license_expired") => Some("This license has expired."),
-        Some("device_not_activated") => Some("This device is not activated for the license."),
+        Some("device_not_activated") => Some("This computer was signed out of your license. Sign in again to use it here."),
         Some("device_fingerprint_required") => Some("Device fingerprint missing."),
         Some("freeapp_provision_failed") => Some(
             "Could not activate your free app license. Contact support or try again after the site admin re-enables the Free App plan.",
@@ -512,13 +558,20 @@ pub async fn refresh() -> Value {
         Err(e) => result(false, Some(e)),
         Ok((status, json)) => {
             if status != 200 || !truthy_field(&json, "valid") {
-                if status == 403 || status == 404 {
-                    clear_license();
+                // The license ended, was revoked, or this computer was signed
+                // out of it: drop the token but keep the account signed in, so
+                // the app shows its lock screen instead of a cold sign-in.
+                if matches!(status, 403 | 404 | 409) {
+                    drop_license_token();
                 }
                 return result(false, Some(friendly_error(json.get("error"), status)));
             }
             mutate(|st| {
                 set(st, "token", json.get("token").cloned());
+                // an upgrade or admin grant moved this computer to a new license
+                if let Some(k) = nn(&json, "license_key") {
+                    st.insert("licenseKey".into(), k);
+                }
                 st.insert("lastValidatedAt".into(), json!(util::now_ms()));
             });
             broadcast_license_changed();
@@ -567,6 +620,23 @@ pub async fn complete_oauth_exchange(code: &str, state: &str) -> Value {
         Err(e) => result(false, Some(e)),
         Ok((status, json)) => {
             if status == 409 && json.get("error").and_then(Value::as_str) == Some("seat_limit_reached") {
+                return result(false, Some(friendly_error(json.get("error"), status)));
+            }
+            if status == 402 && json.get("error").and_then(Value::as_str) == Some("no_license") {
+                // Signed in fine, nothing bought and the trial is used up:
+                // keep who they are, show the lock screen with the plans link.
+                let user = json.get("user").filter(|u| !u.is_null());
+                mutate(|st| {
+                    st.insert("signedIn".into(), json!(true));
+                    st.remove("guestMode");
+                    set(st, "userName", user.and_then(|u| u.get("name")).cloned());
+                    set(st, "email", user.and_then(|u| u.get("email")).cloned());
+                    set(st, "avatarUrl", user.and_then(|u| nn(u, "avatar_url")));
+                    for k in ["token", "licenseKey", "deviceId", "seatsUsed"] {
+                        st.remove(k);
+                    }
+                });
+                broadcast_license_changed();
                 return result(false, Some(friendly_error(json.get("error"), status)));
             }
             if status != 200 || !truthy_field(&json, "ok") {
@@ -628,6 +698,16 @@ pub async fn sign_out_device() -> Value {
 
 const SESSION_KEYS: [&str; 9] =
     ["token", "licenseKey", "email", "userName", "avatarUrl", "deviceId", "signedIn", "seatsUsed", "lastValidatedAt"];
+
+/// Forget the license token on this computer, keep the signed-in account.
+fn drop_license_token() {
+    mutate(|st| {
+        for k in ["token", "licenseKey", "deviceId", "seatsUsed"] {
+            st.remove(k);
+        }
+    });
+    broadcast_license_changed();
+}
 
 /// `clearLicense()`
 pub fn clear_license() -> Value {
@@ -742,8 +822,13 @@ pub fn start() {
         loop {
             tick.tick().await;
             poll_validate_if_licensed().await;
-            // keep the shared snapshot current across token/plan expiry
-            get_license_state();
+            // keep the shared snapshot current across token/plan expiry, and
+            // tell the window when the trial runs out (or a license arrives)
+            let was_locked = devflow_core::license::snapshot().locked;
+            let state = get_license_state();
+            if state.get("locked").and_then(Value::as_bool) != Some(was_locked) {
+                emit!("license:changed", state);
+            }
         }
     }));
 }
@@ -772,13 +857,23 @@ mod tests {
         format!("{h}.{p}.{}", e.encode(sig.to_bytes()))
     }
 
+    /// A trial that ended long ago, so these tests see the license alone.
+    fn ended_trial() -> TrialInfo {
+        TrialInfo::at(0, 400 * 86_400_000, 15)
+    }
+
     fn env_with<'a>(now_ms: i64, verify: &'a dyn Fn(&str) -> Option<Obj>) -> Env<'a> {
+        env_trial(now_ms, verify, ended_trial())
+    }
+
+    fn env_trial<'a>(now_ms: i64, verify: &'a dyn Fn(&str) -> Option<Obj>, trial: TrialInfo) -> Env<'a> {
         Env {
             now_ms,
             server_url: "https://devtune.app".into(),
             app_version: "1.2.3".into(),
             device_label: "Box".into(),
             verify,
+            trial,
         }
     }
 
@@ -836,13 +931,62 @@ mod tests {
         let none = |_: &str| None;
         let s = compute_state(&st, &env_with(0, &none));
         assert_eq!(s["activated"], false);
-        assert_eq!(s["guestMode"], true);
+        assert_eq!(s["guestMode"], false, "guest mode no longer exists");
         assert_eq!(s["signedIn"], false);
         assert_eq!(s["deviceLabel"], "Box");
         assert!(s.get("email").unwrap().is_null(), "null survives like JSON.stringify");
         assert!(s.get("licenseKey").is_none());
-        assert_eq!(enforced_entitlements(&s, true).plan, "guest");
-        assert_eq!(enforced_entitlements(&s, false).plan, "free");
+        // trial over, no license: locked
+        assert_eq!((s["access"].clone(), s["locked"].clone()), (json!("locked"), json!(true)));
+        assert_eq!(enforced_entitlements(&s).plan, "locked");
+        assert_eq!(s["pricingUrl"], "https://devtune.app/pricing/devflow");
+
+        // inside the trial: everything on, no account needed
+        let s = compute_state(&st, &env_trial(0, &none, TrialInfo::at(0, 0, 15)));
+        assert_eq!((s["access"].clone(), s["locked"].clone()), (json!("trial"), json!(false)));
+        assert_eq!(s["trial"]["daysLeft"], 15);
+        let e = enforced_entitlements(&s);
+        assert!(e.data_explorer && e.containers && e.remote_servers && e.network_control && e.build_and_setup);
+        assert_eq!(e.max_projects, devflow_core::types::UNLIMITED);
+    }
+
+    #[test]
+    fn server_trial_token_does_not_outlive_local_trial() {
+        let vk = key().verifying_key();
+        let verify = move |t: &str| verify_token_with(t, &vk);
+        let now_ms = 1_700_000_000_000i64;
+        let now = now_ms / 1000;
+        let mut st = Obj::new();
+        st.insert("signedIn".into(), json!(true));
+        st.insert(
+            "token".into(),
+            json!(token(json!({ "plan": "freeapp", "tier": "freeapp", "exp": now + 3600,
+                "entitlements": { "data_explorer": "true" } }))),
+        );
+        let s = compute_state(&st, &env_with(now_ms, &verify));
+        assert_eq!(s["valid"], true);
+        assert_eq!(s["access"], "locked", "a server trial cannot extend an ended local trial");
+        let s = compute_state(&st, &env_trial(now_ms, &verify, TrialInfo::at(now_ms, now_ms, 15)));
+        assert_eq!(s["access"], "trial");
+    }
+
+    #[test]
+    fn paid_license_maps_new_features() {
+        let vk = key().verifying_key();
+        let verify = move |t: &str| verify_token_with(t, &vk);
+        let now_ms = 1_700_000_000_000i64;
+        let now = now_ms / 1000;
+        let mut st = Obj::new();
+        st.insert(
+            "token".into(),
+            json!(token(json!({ "plan": "devflow_starter", "tier": "pro", "exp": now + 3600,
+                "entitlements": { "max_projects": "10", "data_explorer": "false", "containers": "true" } }))),
+        );
+        let s = compute_state(&st, &env_with(now_ms, &verify));
+        assert_eq!(s["access"], "licensed");
+        let e = enforced_entitlements(&s);
+        assert_eq!(e.max_projects, 10);
+        assert!(!e.data_explorer && e.containers && !e.remote_servers && !e.network_control);
     }
 
     #[test]
@@ -869,7 +1013,8 @@ mod tests {
         assert_eq!(s["seatLimit"], 3);
         assert_eq!(s["licenseKey"], "DVF-****-****-****-DDDD");
         assert!(s["daysRemaining"].as_i64().unwrap() > 1000);
-        let e = enforced_entitlements(&s, false);
+        assert_eq!(s["access"], "licensed");
+        let e = enforced_entitlements(&s);
         assert_eq!(e.max_projects, devflow_core::types::UNLIMITED);
         assert!(e.beta_channel);
 
@@ -891,7 +1036,7 @@ mod tests {
         let s = compute_state(&st, &env_with(now_ms, &verify));
         assert_eq!(s["valid"], false);
         assert_eq!(s["daysRemaining"], 0);
-        assert_eq!(enforced_entitlements(&s, false).plan, "free");
+        assert_eq!(enforced_entitlements(&s).plan, "locked", "an expired plan with the trial over locks");
     }
 
     #[test]

@@ -303,7 +303,18 @@ pub async fn run_oauth_loopback(server_url: &str) -> Result<(String, String), St
     let mut connect = reqwest::Url::parse(server_url)
         .and_then(|b| b.join("/connect/devflow"))
         .map_err(|e| e.to_string())?;
-    connect.query_pairs_mut().append_pair("port", &port.to_string()).append_pair("state", &expected_state);
+    // sha256 of the device fingerprint (the machine id itself never goes in a
+    // URL): the connect page can tell this computer already holds a seat, and
+    // offers to swap one out when every seat is taken.
+    let device = {
+        use sha2::{Digest, Sha256};
+        hex::encode(Sha256::digest(crate::platform::fingerprint().as_bytes()))
+    };
+    connect
+        .query_pairs_mut()
+        .append_pair("port", &port.to_string())
+        .append_pair("state", &expected_state)
+        .append_pair("device", &device);
     if let Some(h) = devflow_core::host::try_host() {
         // TS: `void shell.openExternal(...)` — failures are not reported
         if let Err(e) = h.open_url(connect.as_str()) {

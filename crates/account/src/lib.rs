@@ -10,6 +10,7 @@ mod licensing;
 mod oauth;
 mod platform;
 mod proxy;
+mod trial;
 mod updater;
 mod updates;
 mod util;

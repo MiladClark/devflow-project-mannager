@@ -20,6 +20,11 @@ export interface EnforcedEntitlements {
   webhooks: boolean
   betaChannel: boolean
   buildAndSetup: boolean
+  /** DevFlow 0.3 sections; Pro plans unlock them. */
+  dataExplorer: boolean
+  containers: boolean
+  remoteServers: boolean
+  networkControl: boolean
 }
 
 export const FREE_LIMITS: EnforcedEntitlements = {
@@ -42,9 +47,13 @@ export const FREE_LIMITS: EnforcedEntitlements = {
   webhooks: false,
   betaChannel: false,
   buildAndSetup: false,
+  dataExplorer: false,
+  containers: false,
+  remoteServers: false,
+  networkControl: false,
 }
 
-/** Signed-out browse mode — UI visible, all actions blocked until sign-in. */
+/** Locked (trial over, no license) — everything blocked. */
 export const GUEST_LIMITS: EnforcedEntitlements = {
   plan: 'guest',
   maxProjects: 0,
@@ -65,6 +74,10 @@ export const GUEST_LIMITS: EnforcedEntitlements = {
   webhooks: false,
   betaChannel: false,
   buildAndSetup: false,
+  dataExplorer: false,
+  containers: false,
+  remoteServers: false,
+  networkControl: false,
 }
 
 function parseCount(
@@ -113,5 +126,9 @@ export function mapEntitlements(
     // before any paid plan can unlock this — until then Build & Setup shows the
     // upgrade prompt for everyone (same fail-closed behavior as any other unmapped key).
     buildAndSetup: e.build_setup === 'true',
+    dataExplorer: e.data_explorer === 'true',
+    containers: e.containers === 'true',
+    remoteServers: e.remote_servers === 'true',
+    networkControl: e.network_control === 'true',
   }
 }

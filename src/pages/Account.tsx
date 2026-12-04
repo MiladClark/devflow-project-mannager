@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { SkeletonAccountPage } from '../components/Skeleton'
 import { api, isElectron } from '../lib/ipc'
-import { isGuestLicense } from '../lib/entitlements'
+import { isGuestLicense, openPricing } from '../lib/entitlements'
 import { notify } from '../state/notifications'
 import type { LicenseState, UpdateCheckResult } from '../shared/types'
 
@@ -27,7 +27,15 @@ function StatusPill({ state }: { state: LicenseState }) {
   if (isGuestLicense(state)) {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-sm text-amber-300">
-        <ShieldAlert size={14} /> Guest mode
+        <ShieldAlert size={14} /> Trial ended — needs a license
+      </span>
+    )
+  }
+  if (state.access === 'trial' && state.trial) {
+    const d = state.trial.daysLeft
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1 text-sm text-sky-300">
+        <ShieldCheck size={14} /> Free trial · {d} day{d === 1 ? '' : 's'} left
       </span>
     )
   }
@@ -187,19 +195,11 @@ export function Account() {
     if (res.ok && res.state) {
       setState(res.state)
       setNotice('Signed out. This device seat has been freed on the server.')
-      notify('info', 'Signed out', 'Return to Sign in with DevTune to use DevFlow again.')
+      notify('info', 'Signed out', 'This computer is back on the free trial, or locked if the trial has ended.')
     } else {
       setNotice(res.error ?? 'Sign out failed')
       notify('error', 'Sign out failed', res.error)
     }
-  }
-
-  async function exitGuest() {
-    setBusy('clear')
-    const st = await api.clearLicense()
-    setBusy('')
-    setState(st)
-    setNotice('Returned to the sign-in screen.')
   }
 
   async function signInFromGuest() {
@@ -296,11 +296,14 @@ export function Account() {
           </div>
           <p className="mt-3 text-xs text-slate-500">Sign out requires an internet connection and frees this device seat immediately.</p>
         </div>
-      ) : isGuestLicense(state) ? (
-        <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-5">
-          <h4 className="mb-2 text-xs font-semibold tracking-wider text-amber-300/80 uppercase">Guest mode</h4>
+      ) : (
+        <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 p-5">
+          <h4 className="mb-2 text-xs font-semibold tracking-wider text-sky-300/80 uppercase">Free trial</h4>
           <p className="mb-4 text-sm text-slate-400">
-            You are browsing without a DevTune account. Sign in to unlock projects, terminals, imports, and licensing.
+            {state.trial
+              ? `Every feature is on for ${state.trial.daysLeft} more day${state.trial.daysLeft === 1 ? '' : 's'}, no account needed. `
+              : ''}
+            When you buy a license, sign in here with the same DevTune account and DevFlow keeps working after the trial.
           </p>
           <div className="flex flex-wrap gap-2">
             <button
@@ -312,16 +315,13 @@ export function Account() {
               Sign in with DevTune
             </button>
             <button
-              onClick={exitGuest}
-              disabled={busy === 'clear'}
-              className="rounded-lg border border-edge px-4 py-2 text-sm text-slate-300 hover:border-accent/50 disabled:opacity-50"
+              onClick={() => void openPricing(state)}
+              className="flex items-center gap-2 rounded-lg border border-edge px-4 py-2 text-sm text-slate-300 hover:border-accent/50"
             >
-              Back to sign-in screen
+              <ExternalLink size={14} /> See plans
             </button>
           </div>
         </div>
-      ) : (
-        <p className="text-sm text-slate-500">Use Sign in with DevTune from the app welcome screen.</p>
       )}
 
       <UpdateSection serverUrl={state.serverUrl} />

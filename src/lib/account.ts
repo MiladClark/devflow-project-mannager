@@ -35,13 +35,22 @@ function cap(s: string) {
 
 /** Plan / trial / grace presentation shared by the account menu and its trigger. */
 export function accountVisual(state: LicenseState | null): AccountVisual {
+  const first = state?.userName?.split(' ')[0]
   if (isGuestLicense(state)) {
-    return { title: 'Guest', badge: 'Guest mode', tone: 'amber', icon: User }
+    return { title: first ?? 'Trial ended', badge: 'Needs a license', tone: 'amber', icon: ShieldAlert }
+  }
+  if (state?.access === 'trial' && state.trial) {
+    const days = state.trial.daysLeft
+    return {
+      title: first ?? 'Free trial',
+      badge: `Trial · ${days} day${days === 1 ? '' : 's'} left`,
+      tone: days <= 5 ? 'amber' : 'sky',
+      icon: Sparkles,
+    }
   }
   if (!state?.signedIn) {
     return { title: 'Not signed in', badge: 'Signed out', tone: 'slate', icon: User }
   }
-  const first = state.userName?.split(' ')[0]
   if (state.valid && state.inGrace) {
     return { title: first ?? cap(state.plan ?? 'Pro'), badge: 'Offline grace', tone: 'amber', icon: ShieldAlert }
   }

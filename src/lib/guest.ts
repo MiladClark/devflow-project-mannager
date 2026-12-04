@@ -1,36 +1,38 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './ipc'
-import { isGuestLicense } from './entitlements'
+import { isLocked } from './entitlements'
 import type { LicenseState } from '../shared/types'
 
-/** Guest browse mode: any navigation / feature click returns to the sign-in screen. */
+/**
+ * The old browse-only guest mode became the 15-day trial, so this hook now
+ * only reports "locked" (trial over, no license). The lock screen in
+ * LoginGate takes over the whole window then; nothing here signs anyone out.
+ */
 export function useGuestLock() {
   const [isGuest, setIsGuest] = useState(false)
 
   useEffect(() => {
     let cancelled = false
-    const load = () => api.getLicenseState().then((s) => !cancelled && setIsGuest(isGuestLicense(s)))
+    const load = () => api.getLicenseState().then((s) => !cancelled && setIsGuest(isLocked(s)))
     load()
-    const off = api.onLicenseChanged((s) => !cancelled && setIsGuest(isGuestLicense(s as LicenseState)))
+    const off = api.onLicenseChanged((s) => !cancelled && setIsGuest(isLocked(s as LicenseState)))
     return () => {
       cancelled = true
       off()
     }
   }, [])
 
-  const returnToSignIn = useCallback(async () => {
-    await api.clearLicense()
-  }, [])
+  /** Kept for callers; the lock screen is already showing when this matters. */
+  const returnToSignIn = useCallback(async () => {}, [])
 
-  /** Returns true when the action was blocked and the user was sent to sign-in. */
+  /** Returns true when the action is blocked because DevFlow is locked. */
   const guardGuest = useCallback(
     (e?: { preventDefault?: () => void }) => {
       if (!isGuest) return false
       e?.preventDefault?.()
-      void returnToSignIn()
       return true
     },
-    [isGuest, returnToSignIn],
+    [isGuest],
   )
 
   return { isGuest, returnToSignIn, guardGuest }

@@ -156,6 +156,18 @@ pub struct Entitlements {
     pub webhooks: bool,
     pub beta_channel: bool,
     pub build_and_setup: bool,
+    /// Data Explorer (database browser), DevFlow 0.3.
+    #[serde(default)]
+    pub data_explorer: bool,
+    /// Containers page (Docker) and project compose stacks, DevFlow 0.3.
+    #[serde(default)]
+    pub containers: bool,
+    /// Servers page (SSH hosts, tunnels, remote Docker), DevFlow 0.3.
+    #[serde(default)]
+    pub remote_servers: bool,
+    /// Network page (per-app traffic control), DevFlow 0.2.
+    #[serde(default)]
+    pub network_control: bool,
 }
 
 /// Stand-in for `Number.POSITIVE_INFINITY` in counts.
@@ -183,9 +195,46 @@ impl Entitlements {
             webhooks: false,
             beta_channel: false,
             build_and_setup: false,
+            data_explorer: false,
+            containers: false,
+            remote_servers: false,
+            network_control: false,
         }
     }
     pub fn guest() -> Self {
         Self { plan: "guest".into(), max_projects: 0, max_devices: 0, max_terminal_sessions: 0, ..Self::free() }
+    }
+    /// Everything on: the 15-day trial.
+    pub fn full(plan: &str) -> Self {
+        Self {
+            plan: plan.into(),
+            max_projects: UNLIMITED,
+            max_devices: UNLIMITED,
+            unlimited_devices: true,
+            premium_templates: true,
+            custom_themes: true,
+            health_audit: true,
+            max_terminal_sessions: UNLIMITED,
+            unlimited_terminals: true,
+            auto_start_projects: true,
+            cloud_backup: true,
+            export_import: true,
+            analytics: false,
+            team_mode: false,
+            shared_templates: false,
+            api_access: false,
+            webhooks: false,
+            // the trial stays on stable releases
+            beta_channel: false,
+            build_and_setup: true,
+            data_explorer: true,
+            containers: true,
+            remote_servers: true,
+            network_control: true,
+        }
+    }
+    /// Trial over and no license: nothing works until a license arrives.
+    pub fn locked() -> Self {
+        Self { plan: "locked".into(), ..Self::guest() }
     }
 }

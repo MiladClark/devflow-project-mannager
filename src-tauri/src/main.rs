@@ -24,12 +24,18 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 /// Renderer → backend: every `window.api.*` call lands here.
 #[tauri::command]
 async fn ipc_invoke(channel: String, args: Option<Vec<Value>>) -> Result<Value, String> {
+    // Trial over with no license, or a Pro feature on a plan without it.
+    devflow_core::license::gate_channel(&channel)?;
     devflow_core::call(&channel, args.unwrap_or_default()).await
 }
 
 /// Fire-and-forget variant (`ipcRenderer.send`), e.g. terminal keystrokes.
 #[tauri::command]
 fn ipc_send(channel: String, args: Option<Vec<Value>>) {
+    if let Err(e) = devflow_core::license::gate_channel(&channel) {
+        log::debug!("ipc_send {channel} refused: {e}");
+        return;
+    }
     // Terminal keystrokes must keep their order: queue them synchronously
     // (a task per call could reorder consecutive writes).
     if channel == "term:write" {

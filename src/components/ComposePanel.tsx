@@ -4,8 +4,20 @@ import { api } from '../lib/ipc'
 import { notify } from '../state/notifications'
 import { LogViewer } from './LogViewer'
 import type { ComposeStatus, LogLine } from '../shared/types'
+import { useEntitlements } from '../lib/entitlements'
+import { UpgradePrompt } from './UpgradePrompt'
 
+/** Compose stacks run on Docker, so they come with the Containers feature (Pro). */
 export function ComposePanel({ projectId }: { projectId: string }) {
+  const ent = useEntitlements()
+  if (!ent.loaded) return null
+  if (!ent.containers) {
+    return <UpgradePrompt message="Running this project's compose stack needs Containers, which comes with DevFlow Pro." />
+  }
+  return <ComposeStack projectId={projectId} />
+}
+
+function ComposeStack({ projectId }: { projectId: string }) {
   const [file, setFile] = useState<string | null>(null)
   const [status, setStatus] = useState<ComposeStatus | null>(null)
   const [busy, setBusy] = useState<string | null>(null)

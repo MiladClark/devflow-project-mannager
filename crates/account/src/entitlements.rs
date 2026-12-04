@@ -12,6 +12,8 @@ pub fn free_limits() -> Entitlements {
     Entitlements::free()
 }
 
+/// The old browse-only guest limits (the trial replaced guest mode).
+#[allow(dead_code)]
 pub fn guest_limits() -> Entitlements {
     Entitlements::guest()
 }
@@ -94,6 +96,10 @@ pub fn map_entitlements(entitlements: Option<&Value>, plan: &str) -> Entitlement
         beta_channel: is_true(e, "beta_channel"),
         // NOTE: requires the devtune-website entitlements map to add a `build_setup` key
         build_and_setup: is_true(e, "build_setup"),
+        data_explorer: is_true(e, "data_explorer"),
+        containers: is_true(e, "containers"),
+        remote_servers: is_true(e, "remote_servers"),
+        network_control: is_true(e, "network_control"),
     }
 }
 

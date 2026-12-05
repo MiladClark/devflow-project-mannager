@@ -185,7 +185,15 @@ export function ContainerDetail() {
           title="Couldn’t load the container"
           detail={error}
           action={
-            <Btn size="sm" icon={<RefreshCw size={13} />} onClick={() => void load()}>
+            <Btn
+              size="sm"
+              icon={<RefreshCw size={13} />}
+              onClick={() => {
+                // show the skeleton while it retries, so the click visibly does something
+                setLoading(true)
+                void load()
+              }}
+            >
               Try again
             </Btn>
           }

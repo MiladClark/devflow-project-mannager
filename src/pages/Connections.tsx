@@ -17,6 +17,9 @@ import {
   FolderKanban,
   Link2,
   DatabaseZap,
+  FileText,
+  RotateCcw,
+  AlertTriangle,
 } from 'lucide-react'
 import { api, isElectron } from '../lib/ipc'
 import { useApp } from '../state/store'
@@ -48,21 +51,42 @@ function newConnection(): DbConnection {
   }
 }
 
+/**
+ * The exact string Apply writes — same rules as the backend's
+ * build_connection_string (URLSearchParams semantics: a repeated key replaces
+ * the earlier one, values are form-encoded).
+ */
 function buildConnString(c: DbConnection, mask: boolean): string {
   const pw = mask ? '****' : encodeURIComponent(c.password)
   const db = c.database || (c.kind === 'postgres' ? 'postgres' : '')
-  const params: string[] = []
+  const params = new URLSearchParams()
   if (c.kind === 'postgres') {
-    if (c.sslMode !== 'prefer') params.push(`sslmode=${c.sslMode}`)
-    if (c.connectTimeout) params.push(`connect_timeout=${c.connectTimeout}`)
+    if (c.sslMode !== 'prefer') params.set('sslmode', c.sslMode)
+    if (c.connectTimeout) params.set('connect_timeout', String(c.connectTimeout))
   } else {
-    if (c.sslMode === 'require') params.push('ssl=true')
-    if (c.connectTimeout) params.push(`connectTimeout=${c.connectTimeout * 1000}`)
+    if (c.sslMode === 'require') params.set('ssl', 'true')
+    if (c.connectTimeout) params.set('connectTimeout', String(c.connectTimeout * 1000))
   }
-  if (c.extraParams.trim()) params.push(c.extraParams.trim())
+  for (const kv of c.extraParams.split('&')) {
+    const [k = '', v = ''] = kv.split('=')
+    if (k.trim()) params.set(k.trim(), v)
+  }
+  const qs = params.toString()
   const scheme = c.kind === 'postgres' ? 'postgresql' : 'mysql'
-  return `${scheme}://${encodeURIComponent(c.user)}:${pw}@${c.host}:${c.port}/${db}${params.length ? '?' + params.join('&') : ''}`
+  return `${scheme}://${encodeURIComponent(c.user)}:${pw}@${c.host}:${c.port}/${db}${qs ? '?' + qs : ''}`
 }
+
+const ENV_VAR_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+const DEFAULT_ENV_FILES = ['.env', '.env.local', '.env.development']
+const ENV_FILE_RE = /^\.env(\.[A-Za-z0-9_.-]+)?$/
+
+/** What Apply will do to the chosen file: create it, add the variable, or replace a value. */
+type EnvTarget =
+  | { state: 'loading' }
+  | { state: 'missing-file' }
+  | { state: 'new-var' }
+  | { state: 'exists'; value: string; same: boolean }
+  | { state: 'error'; error: string }
 
 function engineLabel(kind: DbKind) {
   return kind === 'postgres' ? 'PostgreSQL' : 'MySQL'
@@ -210,6 +234,12 @@ export function Connections() {
   const [savedMsg, setSavedMsg] = useState(false)
   const [containers, setContainers] = useState<DbContainer[]>([])
   const [listReady, setListReady] = useState(false)
+  const [applying, setApplying] = useState(false)
+  const [projectEnvFiles, setProjectEnvFiles] = useState<string[]>([])
+  const [envTarget, setEnvTarget] = useState<EnvTarget | null>(null)
+  const [envCheck, setEnvCheck] = useState(0)
+  const [restarting, setRestarting] = useState(false)
+  const runtime = useApp((s) => s.runtime)
 
   useEffect(() => {
     const wanted = params.get('id')
@@ -243,6 +273,68 @@ export function Connections() {
   function set<K extends keyof DbConnection>(key: K, value: DbConnection[K]) {
     if (draft) setDraft({ ...draft, [key]: value })
   }
+
+  // the attached project's env files (what Apply can write to)
+  const draftProjectId = draft?.projectId
+  useEffect(() => {
+    if (!draftProjectId) {
+      setProjectEnvFiles([])
+      return
+    }
+    let cancelled = false
+    api
+      .listEnvFiles(draftProjectId)
+      .then((list) => {
+        if (!cancelled) setProjectEnvFiles(list.map((f) => f.name).filter((n) => n !== '.env.example'))
+      })
+      .catch(() => {
+        if (!cancelled) setProjectEnvFiles([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [draftProjectId, envCheck])
+
+  // does the variable already exist in that file, and with which value?
+  const draftEnvFile = draft?.envFile || '.env'
+  const draftEnvVar = draft?.envVarName.trim() ?? ''
+  const draftConnString = draft ? buildConnString(draft, false) : ''
+  useEffect(() => {
+    if (!draftProjectId || !ENV_VAR_RE.test(draftEnvVar) || !ENV_FILE_RE.test(draftEnvFile)) {
+      setEnvTarget(null)
+      return
+    }
+    let cancelled = false
+    setEnvTarget({ state: 'loading' })
+    const t = setTimeout(async () => {
+      try {
+        const files = await api.listEnvFiles(draftProjectId)
+        if (cancelled) return
+        if (!files.some((f) => f.name === draftEnvFile)) {
+          setEnvTarget({ state: 'missing-file' })
+          return
+        }
+        const res = await api.readEnvFile(draftProjectId, draftEnvFile)
+        if (cancelled) return
+        if (!res.ok || !res.lines) {
+          setEnvTarget({ state: 'error', error: res.error ?? 'Could not read the file' })
+          return
+        }
+        const hit = [...res.lines].reverse().find((l) => l.type === 'pair' && l.key === draftEnvVar)
+        if (!hit) setEnvTarget({ state: 'new-var' })
+        else {
+          const value = (hit.value ?? '').trim().replace(/^(['"])(.*)\1$/, '$2')
+          setEnvTarget({ state: 'exists', value, same: value === draftConnString })
+        }
+      } catch (e) {
+        if (!cancelled) setEnvTarget({ state: 'error', error: e instanceof Error ? e.message : String(e) })
+      }
+    }, 300)
+    return () => {
+      cancelled = true
+      clearTimeout(t)
+    }
+  }, [draftProjectId, draftEnvFile, draftEnvVar, draftConnString, envCheck])
 
   function addNew() {
     const c = newConnection()
@@ -286,20 +378,55 @@ export function Connections() {
     if (!draft) return
     setTesting(true)
     setTestResult(null)
-    const res = await api.testConnection(draft)
-    setTesting(false)
-    setTestResult(res)
-    if (res.ok) notify('success', 'Connection test passed', `${draft.name} · ${res.latencyMs}ms`)
-    else notify('error', 'Connection test failed', res.message)
+    try {
+      const res = await api.testConnection(draft)
+      setTestResult(res)
+      if (res.ok) notify('success', 'Connection test passed', `${draft.name} · ${res.latencyMs}ms`)
+      else notify('error', 'Connection test failed', res.message)
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      setTestResult({ ok: false, method: 'tcp', latencyMs: 0, message, testedAt: Date.now() })
+      notify('error', 'Connection test failed', message)
+    } finally {
+      setTesting(false)
+    }
   }
 
   async function apply() {
     if (!draft) return
-    await save()
-    const res = await api.applyConnection(draft)
-    setApplyResult(res)
-    if (res.ok) notify('success', 'Applied to project', `${draft.envVarName} written to ${res.file ?? draft.envFile}`)
-    else notify('error', 'Could not apply connection', res.error)
+    if (!ENV_VAR_RE.test(draft.envVarName.trim())) {
+      setApplyResult({ ok: false, error: `"${draft.envVarName}" is not a valid variable name (letters, digits and _, not starting with a digit).` })
+      return
+    }
+    setApplying(true)
+    setApplyResult(null)
+    try {
+      await save()
+      const res = await api.applyConnection(draft)
+      setApplyResult(res)
+      if (res.ok) notify('success', 'Applied to project', `${draft.envVarName} written to ${res.file ?? draft.envFile}`)
+      else notify('error', 'Could not apply connection', res.error)
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e)
+      setApplyResult({ ok: false, error })
+      notify('error', 'Could not apply connection', error)
+    } finally {
+      setApplying(false)
+      // show what the file holds now
+      setEnvCheck((n) => n + 1)
+    }
+  }
+
+  async function restartAttached() {
+    if (!draft?.projectId) return
+    setRestarting(true)
+    try {
+      const res = await api.restartProject(draft.projectId)
+      if (res.ok) notify('success', 'Restarting project', `${attachedProject?.name ?? ''} will pick up ${draft.envVarName}.`)
+      else notify('error', 'Could not restart the project', res.error)
+    } finally {
+      setRestarting(false)
+    }
   }
 
   async function remove() {
@@ -321,6 +448,10 @@ export function Connections() {
   }
 
   const attachedProject = projects.find((p) => p.id === draft?.projectId)
+  const attachedStatus = draft?.projectId ? runtime[draft.projectId]?.status : undefined
+  const attachedRunning = attachedStatus === 'running' || attachedStatus === 'starting'
+  const envFileOptions = [...new Set([...DEFAULT_ENV_FILES, ...projectEnvFiles, ...(draft?.envFile ? [draft.envFile] : [])])].sort()
+  const envVarInvalid = !!draft && !ENV_VAR_RE.test(draft.envVarName.trim())
   const attachedConnections = connections.filter((c) => c.projectId)
   const standaloneConnections = connections.filter((c) => !c.projectId)
 
@@ -581,13 +712,28 @@ export function Connections() {
                       ) : (
                         <XCircle size={16} className="mt-0.5 shrink-0" />
                       )}
-                      <span>
-                        <span className="font-semibold">{testResult.method === 'auth' ? 'Credential check' : 'TCP check'}:</span>{' '}
-                        {testResult.message}
-                        {testResult.ok && ` · ${testResult.latencyMs}ms`}
-                        {testResult.ok && (
-                          <span className="block text-xs opacity-75">Last tested {timeAgo(testResult.testedAt)}</span>
+                      <span className="min-w-0">
+                        <span className="font-semibold">
+                          {testResult.ok
+                            ? testResult.method === 'auth'
+                              ? 'Signed in'
+                              : 'Server reachable'
+                            : testResult.method === 'auth'
+                              ? 'Sign-in failed'
+                              : 'Server not reachable'}
+                        </span>
+                        <span className="ml-1.5 rounded border border-current/30 px-1.5 py-px text-[10px] tracking-wide uppercase opacity-80">
+                          {testResult.method === 'auth' ? 'credentials checked' : 'port check only'}
+                        </span>
+                        <span className="mt-1 block break-words select-text">{testResult.message}</span>
+                        {testResult.ok && testResult.method === 'tcp' && (
+                          <span className="mt-1 block text-xs text-amber-300/90">
+                            The port answers, but the username and password could not be verified from here.
+                          </span>
                         )}
+                        <span className="mt-1 block text-xs opacity-75">
+                          {testResult.latencyMs > 0 && `${testResult.latencyMs}ms · `}tested {timeAgo(testResult.testedAt)}
+                        </span>
                       </span>
                     </div>
                   </>
@@ -627,20 +773,77 @@ export function Connections() {
               >
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Environment variable" hint="Written into the project env file on Apply.">
-                    <input value={draft.envVarName} onChange={(e) => set('envVarName', e.target.value)} className={inputCls} />
+                    <input
+                      value={draft.envVarName}
+                      onChange={(e) => set('envVarName', e.target.value)}
+                      className={`${inputCls} ${envVarInvalid ? 'border-rose-500/60' : ''}`}
+                    />
+                    {envVarInvalid && (
+                      <p className="mt-1.5 text-[11px] text-rose-400">Letters, digits and _ only, not starting with a digit.</p>
+                    )}
                   </Field>
-                  <Field label="Env file">
-                    <select
-                      value={draft.envFile}
-                      onChange={(e) => set('envFile', e.target.value as DbConnection['envFile'])}
-                      className={inputCls}
-                    >
-                      <option value=".env">.env</option>
-                      <option value=".env.local">.env.local</option>
-                      <option value=".env.development">.env.development</option>
+                  <Field label="Env file" hint={draft.projectId ? 'Files found in the project are listed, plus the usual ones.' : undefined}>
+                    <select value={draft.envFile || '.env'} onChange={(e) => set('envFile', e.target.value)} className={inputCls}>
+                      {envFileOptions.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                          {draft.projectId && !projectEnvFiles.includes(f) ? ' (will be created)' : ''}
+                        </option>
+                      ))}
                     </select>
                   </Field>
                 </div>
+
+                {draft.projectId && envTarget && (
+                  <div className="mt-3 flex items-start gap-2 rounded-lg border border-edge bg-bg px-3 py-2.5 text-xs text-slate-400">
+                    {envTarget.state === 'loading' ? (
+                      <>
+                        <Loader2 size={13} className="mt-0.5 shrink-0 animate-spin" /> Reading {attachedProject?.name}/{draftEnvFile}…
+                      </>
+                    ) : envTarget.state === 'missing-file' ? (
+                      <>
+                        <FileText size={13} className="mt-0.5 shrink-0 text-sky-400" />
+                        <span>
+                          <span className="font-mono text-slate-300">{draftEnvFile}</span> does not exist yet — Apply creates it with{' '}
+                          <span className="font-mono text-slate-300">{draftEnvVar}</span>.
+                        </span>
+                      </>
+                    ) : envTarget.state === 'new-var' ? (
+                      <>
+                        <Plus size={13} className="mt-0.5 shrink-0 text-emerald-400" />
+                        <span>
+                          <span className="font-mono text-slate-300">{draftEnvVar}</span> is not in{' '}
+                          <span className="font-mono text-slate-300">{draftEnvFile}</span> yet — Apply adds it at the end. Nothing else in the file changes.
+                        </span>
+                      </>
+                    ) : envTarget.state === 'exists' ? (
+                      envTarget.same ? (
+                        <>
+                          <CheckCircle2 size={13} className="mt-0.5 shrink-0 text-emerald-400" />
+                          <span>
+                            <span className="font-mono text-slate-300">{draftEnvFile}</span> already has this exact{' '}
+                            <span className="font-mono text-slate-300">{draftEnvVar}</span>.
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <AlertTriangle size={13} className="mt-0.5 shrink-0 text-amber-400" />
+                          <span className="min-w-0">
+                            <span className="font-mono text-slate-300">{draftEnvVar}</span> already exists in{' '}
+                            <span className="font-mono text-slate-300">{draftEnvFile}</span> — Apply replaces that line in place (a backup is kept in DevFlow's data folder).
+                            <span className="mt-1 block font-mono break-all text-slate-500">
+                              now: {showPw ? envTarget.value : envTarget.value.replace(/(:\/\/[^:/@]*:)[^@]*@/, '$1****@')}
+                            </span>
+                          </span>
+                        </>
+                      )
+                    ) : (
+                      <>
+                        <AlertTriangle size={13} className="mt-0.5 shrink-0 text-rose-400" /> {envTarget.error}
+                      </>
+                    )}
+                  </div>
+                )}
 
                 <PageDivider />
 
@@ -678,14 +881,37 @@ export function Connections() {
                         <>
                           Wrote <span className="font-semibold">{draft.envVarName}</span> to{' '}
                           <span className="log-font">{applyResult.file}</span>
-                          {applyResult.previous !== undefined && (
-                            <span className="mt-1 block text-xs opacity-75">
-                              Previous value was replaced. Restart the project to pick up the change.
-                            </span>
-                          )}
+                          <span className="mt-1 block text-xs opacity-75">
+                            {applyResult.previous !== undefined ? 'The previous value was replaced. ' : ''}
+                            {attachedRunning ? 'The dev server is running with the old value — restart it to pick up the change.' : 'It is used the next time the project starts.'}
+                          </span>
+                          <span className="mt-2.5 flex flex-wrap gap-2">
+                            <button
+                              onClick={() =>
+                                draft.projectId &&
+                                navigate(
+                                  `/projects/${draft.projectId}?${new URLSearchParams({ tab: 'env', envFile: draft.envFile || '.env', focus: draft.envVarName.trim() })}`,
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 px-2.5 py-1 text-xs hover:bg-emerald-500/10"
+                            >
+                              <FileText size={12} /> Open in the .env tab
+                            </button>
+                            {attachedRunning && (
+                              <button
+                                onClick={() => void restartAttached()}
+                                disabled={restarting}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 px-2.5 py-1 text-xs hover:bg-emerald-500/10 disabled:opacity-50"
+                              >
+                                {restarting ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />} Restart {attachedProject?.name}
+                              </button>
+                            )}
+                          </span>
                         </>
                       ) : (
-                        applyResult.error
+                        <span className="flex items-start gap-2">
+                          <XCircle size={15} className="mt-0.5 shrink-0" /> {applyResult.error}
+                        </span>
                       )}
                     </div>
                   </>
@@ -712,15 +938,17 @@ export function Connections() {
                     </button>
                     <button
                       onClick={apply}
-                      disabled={!draft.projectId}
+                      disabled={!draft.projectId || applying || envVarInvalid}
                       title={
-                        draft.projectId
-                          ? `Write ${draft.envVarName} to ${attachedProject?.name}/${draft.envFile}`
-                          : 'Attach a project first'
+                        !draft.projectId
+                          ? 'Attach a project first'
+                          : envVarInvalid
+                            ? 'Fix the variable name first'
+                            : `Write ${draft.envVarName} to ${attachedProject?.name}/${draft.envFile}`
                       }
                       className="flex items-center gap-2 rounded-lg bg-emerald-500/15 px-4 py-2.5 text-sm font-semibold text-emerald-400 hover:bg-emerald-500/25 disabled:opacity-40"
                     >
-                      <FileCog size={15} /> Apply to project
+                      {applying ? <Loader2 size={15} className="animate-spin" /> : <FileCog size={15} />} Apply to project
                     </button>
                     <button
                       onClick={() => openInExplorer(draft.id)}

@@ -68,8 +68,11 @@ fn update_project(id: &str, patch: &Value) -> Result<Option<Project>, String> {
     for k in ["id", "path", "createdAt"] {
         safe.remove(k);
     }
+    // auto-start is a Pro feature: without it the flag is switched off, but the
+    // rest of the patch is still saved (rejecting everything made every Settings
+    // save fail silently for a project whose flag was set during a trial)
     if safe.get("autoStart") == Some(&Value::Bool(true)) && !license::entitlements().auto_start_projects {
-        return Ok(None);
+        safe.insert("autoStart".into(), Value::Bool(false));
     }
     if let Some(slug) = safe.get("localSlug").and_then(Value::as_str) {
         if devflow_sys::slug::validate_local_slug(slug, Some(id)).is_some() {

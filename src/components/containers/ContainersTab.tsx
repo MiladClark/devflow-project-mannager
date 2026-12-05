@@ -13,7 +13,6 @@ import {
   MoreHorizontal,
   Play,
   Plus,
-  RefreshCw,
   RotateCcw,
   SearchX,
   Square,
@@ -38,7 +37,7 @@ import {
   runComposeAction,
   runContainerAction,
   shortId,
-  type ComposeAction,
+  type ComposeAction, DockerRetryBtn
 } from './bits'
 import type { ContainerStats, ContainerSummary } from '../../shared/data'
 
@@ -94,7 +93,6 @@ export function ContainersTab({ onNew }: { onNew?: () => void }) {
   const stats = useDocker((s) => s.stats)
   const history = useDocker((s) => s.history)
   const busy = useDocker((s) => s.busy)
-  const refresh = useDocker((s) => s.refresh)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'state', dir: 1 })
@@ -298,9 +296,7 @@ export function ContainersTab({ onNew }: { onNew?: () => void }) {
         title="Couldn’t list containers"
         detail={error}
         action={
-          <Btn size="sm" icon={<RefreshCw size={13} />} onClick={() => void refresh()}>
-            Try again
-          </Btn>
+          <DockerRetryBtn />
         }
       />
     )

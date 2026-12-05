@@ -546,6 +546,68 @@ async fn start_service(name: &str) -> Result<(), String> {
     }
 }
 
+// ------------------------------------------------------------------ credential check (Connections page)
+
+/// Outcome of [`auth_test`]: a real login with the saved credentials, made
+/// from this machine exactly like the project's own app would connect.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthTestResult {
+    pub ok: bool,
+    /// the server rejected the credentials (vs. a network / TLS / timeout error)
+    pub auth_failed: bool,
+    pub message: String,
+    pub latency_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+/// Log in to a Postgres / MySQL / MariaDB server with a renderer `DbConnection`
+/// (`kind`, `host`, `port`, `user`, `password`, `database`, `sslMode`,
+/// `connectTimeout` in seconds) and disconnect again.
+pub async fn auth_test(v: &Value) -> AuthTestResult {
+    let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let engine = match s("kind").as_str() {
+        "mysql" => DbEngine::Mysql,
+        "mariadb" => DbEngine::Mariadb,
+        _ => DbEngine::Postgres,
+    };
+    let secs = v.get("connectTimeout").and_then(Value::as_f64).filter(|n| *n > 0.0).unwrap_or(5.0);
+    let opt = |k: &str| Some(s(k)).filter(|x| !x.is_empty());
+    let p = conn::ConnParams {
+        source_id: format!("auth-test:{}", s("id")),
+        engine,
+        host: opt("host").unwrap_or_else(|| "127.0.0.1".into()),
+        port: v.get("port").and_then(Value::as_u64).and_then(|n| u16::try_from(n).ok()).unwrap_or(0),
+        user: opt("user"),
+        password: Some(s("password")),
+        database: opt("database"),
+        file_path: None,
+        ssl: conn::SslPref::parse(opt("sslMode").as_deref()),
+        connect_timeout: Duration::from_secs_f64(secs.clamp(1.0, 60.0)),
+    };
+    let start = std::time::Instant::now();
+    let res = match engine {
+        DbEngine::Mysql | DbEngine::Mariadb => {
+            let b = my::MyBackend::new(p, true);
+            let r = b.connect().await;
+            b.close();
+            r
+        }
+        _ => {
+            let b = pg::PgBackend::new(p, true);
+            let r = b.connect().await;
+            b.close();
+            r
+        }
+    };
+    let latency_ms = start.elapsed().as_millis() as u64;
+    match res {
+        Ok(version) => AuthTestResult { ok: true, auth_failed: false, message: String::new(), latency_ms, version: Some(version) },
+        Err(e) => AuthTestResult { ok: false, auth_failed: e.auth, message: e.message, latency_ms, version: None },
+    }
+}
+
 // ------------------------------------------------------------------ registration
 
 fn creds_arg(a: &Args, i: usize) -> Option<SourceCredentials> {
@@ -560,6 +622,8 @@ fn delete_fail(e: impl Into<String>) -> DeleteResult {
 }
 
 pub fn register() {
+    // crate-to-crate: devflow-projects' connections:test calls this through the registry
+    handle("internal:data.authTest", |a: Args| async move { Ok(auth_test(a.raw(0)).await) });
     handle("data:sources", |_a: Args| async move { Ok(discover::list(false).await) });
     handle("data:rescan", |_a: Args| async move { Ok(discover::list(true).await) });
     handle("data:addSqlite", |_a: Args| async move {
@@ -737,3 +801,33 @@ pub const CHANNELS: [&str; 26] = [
     "data:redisDelete",
     "data:mongoFind",
 ];
+
+#[cfg(test)]
+mod auth_test_tests {
+    use super::*;
+
+    /// Needs a Postgres on 127.0.0.1:5432; run with `--ignored`. A bogus user must
+    /// come back as a credential failure (not ok, not a network error).
+    #[tokio::test]
+    #[ignore]
+    async fn bogus_user_is_an_auth_failure() {
+        let v = serde_json::json!({ "kind": "postgres", "host": "127.0.0.1", "port": 5432, "user": "devflow_probe_no_such_user", "password": "x", "database": "postgres", "sslMode": "disable", "connectTimeout": 5 });
+        let r = auth_test(&v).await;
+        println!("{r:?}");
+        assert!(!r.ok);
+        assert!(r.auth_failed, "{r:?}");
+    }
+
+    #[tokio::test]
+    async fn closed_port_is_not_an_auth_failure() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        drop(l);
+        let v = serde_json::json!({ "kind": "postgres", "host": "127.0.0.1", "port": port, "user": "u", "password": "p", "sslMode": "disable", "connectTimeout": 2 });
+        let r = auth_test(&v).await;
+        assert!(!r.ok && !r.auth_failed, "{r:?}");
+        let v = serde_json::json!({ "kind": "mysql", "host": "127.0.0.1", "port": port, "user": "u", "password": "p", "connectTimeout": 2 });
+        let r = auth_test(&v).await;
+        assert!(!r.ok && !r.auth_failed, "{r:?}");
+    }
+}

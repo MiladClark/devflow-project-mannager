@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { dockerWriteBlocked } from '../../state/remote'
 import { Link } from 'react-router-dom'
-import { Copy, HardDrive, Loader2, RefreshCw, SearchX, Sparkles, Trash2 } from 'lucide-react'
+import { Copy, HardDrive, Loader2, SearchX, Sparkles, Trash2 } from 'lucide-react'
 import { api } from '../../lib/ipc'
 import { fmtAgo, fmtBytes, fmtDateTime } from '../../lib/data-format'
 import { confirmAction } from '../../state/confirm'
@@ -9,7 +9,7 @@ import { notify } from '../../state/notifications'
 import { useDocker } from '../../state/docker'
 import { EmptyState, Segmented } from '../network/NetUi'
 import { Btn, Chip, CopyButton, ErrorBox, IconBtn, SearchInput, copyText, useContextMenu } from '../data/ui'
-import { StateDot, isAnonymousVolume } from './bits'
+import { StateDot, isAnonymousVolume, DockerRetryBtn } from './bits'
 import type { VolumeInfo } from '../../shared/data'
 
 const COLS = 'grid items-center gap-x-4 grid-cols-[minmax(0,1.6fr)_5rem_minmax(0,1.5fr)_6.5rem_7.5rem_minmax(0,1.3fr)_2.25rem]'
@@ -96,9 +96,7 @@ export function VolumesTab() {
         title="Couldn’t list volumes"
         detail={error}
         action={
-          <Btn size="sm" icon={<RefreshCw size={13} />} onClick={() => void refresh(['volumes'])}>
-            Try again
-          </Btn>
+          <DockerRetryBtn kinds={['volumes']} />
         }
       />
     )

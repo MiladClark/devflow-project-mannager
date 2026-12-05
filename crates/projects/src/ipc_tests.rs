@@ -46,7 +46,11 @@ async fn channels_end_to_end() {
     assert_eq!(store::activity()[0].title, "Project Imported");
 
     // ---- update: gated autoStart, invalid slug, immutable keys stripped
-    assert_eq!(c("projects:update", vec![json!(id), json!({ "autoStart": true })]).await, Value::Null);
+    // without the entitlement autoStart is forced off but the rest of the patch is saved
+    let gated = c("projects:update", vec![json!(id), json!({ "autoStart": true, "buildCommand": "npm run build:prod" })]).await;
+    assert_eq!(gated["autoStart"], false);
+    assert_eq!(gated["buildCommand"], "npm run build:prod");
+    assert_eq!(store::project(&id).unwrap().build_command, "npm run build:prod");
     assert_eq!(c("projects:update", vec![json!(id), json!({ "localSlug": "Bad Slug!" })]).await, Value::Null);
     let up = c("projects:update", vec![json!(id), json!({ "path": "Z:\\nope", "id": "x", "runCommand": "npm start" })]).await;
     assert_eq!(up["runCommand"], "npm start");
@@ -71,6 +75,47 @@ async fn channels_end_to_end() {
     assert_eq!(c("env:write", vec![json!(id), json!(".env"), json!("x")]).await["error"], "Invalid content");
     assert_eq!(c("env:listFiles", vec![json!(id)]).await.as_array().unwrap().len(), 1);
     assert_eq!(c("env:listFiles", vec![json!("missing")]).await, json!([]));
+    // editing an existing file: the edit lands on disk, the backup does NOT land in the project
+    let rd = c("env:read", vec![json!(id), json!(".env")]).await;
+    let mut lines = rd["lines"].as_array().unwrap().clone();
+    lines[0]["value"] = json!("2");
+    let w = c("env:write", vec![json!(id), json!(".env"), Value::Array(lines)]).await;
+    assert_eq!(w["ok"], true);
+    assert_eq!(std::fs::read_to_string(app.join(".env")).unwrap(), "A=2");
+    let bak = std::path::PathBuf::from(w["backupPath"].as_str().unwrap());
+    assert!(!bak.starts_with(&app) && bak.exists(), "{bak:?}");
+    assert_eq!(c("env:listFiles", vec![json!(id)]).await.as_array().unwrap().len(), 1);
+    std::fs::write(app.join(".env"), "A=1\n").unwrap();
+
+    // ---- project settings: save, clear, and read back from the store
+    let up = c(
+        "projects:update",
+        vec![json!(id), json!({ "preferredPort": 4321, "nodeVersion": "20", "nodeManager": "fnm", "env": { "API_URL": "http://x" }, "pinnedScripts": ["lint"] })],
+    )
+    .await;
+    assert_eq!((up["preferredPort"].clone(), up["nodeVersion"].clone(), up["nodeManager"].clone()), (json!(4321), json!("20"), json!("fnm")));
+    assert_eq!(up["env"], json!({ "API_URL": "http://x" }));
+    // the bridge sends a cleared field as null → removed
+    let cleared = c("projects:update", vec![json!(id), json!({ "preferredPort": null, "nodeVersion": null })]).await;
+    assert!(cleared.get("preferredPort").is_none() || cleared["preferredPort"].is_null(), "{cleared}");
+    assert!(cleared.get("nodeVersion").is_none() || cleared["nodeVersion"].is_null(), "{cleared}");
+    let p = store::project(&id).unwrap();
+    assert_eq!((p.preferred_port, p.node_version.clone()), (None, None));
+    assert_eq!(p.pinned_scripts, Some(vec!["lint".to_string()]));
+
+    // ---- live project inspection (what Settings shows as "detected")
+    std::fs::write(app.join("package.json"), r#"{"name":"My App","scripts":{"dev":"vite --port 5199","build":"vite build"},"devDependencies":{"vite":"6"}}"#).unwrap();
+    std::fs::write(app.join(".nvmrc"), "20.11.1\n").unwrap();
+    let ins = c("projects:inspect", vec![json!(id), json!("npm run dev")]).await;
+    assert_eq!(ins["port"], json!({ "value": 5199, "source": "package.json \"dev\" script" }));
+    assert_eq!(ins["nodeVersion"], json!({ "value": "20.11.1", "source": ".nvmrc" }));
+    assert_eq!(ins["framework"], "vite");
+    assert_eq!(ins["detectedBuildCommand"], "npm run build");
+    assert_eq!(c("projects:inspect", vec![json!("missing")]).await, Value::Null);
+    let re = c("projects:redetect", vec![json!(id)]).await;
+    assert_eq!(re["framework"], "vite");
+    assert_eq!(re["runCommand"], "npm start", "re-detect keeps the user's command");
+    std::fs::remove_file(app.join(".nvmrc")).unwrap();
 
     // ---- connections: save, apply, test
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -91,6 +136,22 @@ async fn channels_end_to_end() {
     assert_eq!(ap2["previous"], format!("postgresql://u:p%20w@127.0.0.1:{port}/app?connect_timeout=3").as_str());
     let detached = c("connections:apply", vec![json!({ "id": "z", "envVarName": "X" })]).await;
     assert_eq!(detached["error"], "Connection is not attached to a project.");
+    // the env file name comes from the renderer — never outside the project root
+    let mut evil = conn.clone();
+    evil["envFile"] = json!("..\\outside.env");
+    let ev = c("connections:apply", vec![evil]).await;
+    assert_eq!(ev["ok"], false, "{ev}");
+    assert!(!work.path().join("outside.env").exists());
+    // a new .env.local is created; `export` lines are replaced in place
+    let mut local = conn.clone();
+    local["envFile"] = json!(".env.local");
+    std::fs::write(app.join(".env.local"), "export DATABASE_URL=old\r\nX=1\r\n").unwrap();
+    let ap3 = c("connections:apply", vec![local]).await;
+    assert_eq!((ap3["ok"].clone(), ap3["previous"].clone()), (json!(true), json!("old")));
+    assert_eq!(
+        std::fs::read_to_string(app.join(".env.local")).unwrap(),
+        format!("export DATABASE_URL=postgresql://u:p%20w@127.0.0.1:{port}/app?connect_timeout=3\r\nX=1\r\n")
+    );
     let t = c("connections:test", vec![conn.clone()]).await;
     // port is listening and no Docker container can publish it (we hold it) → plain TCP success
     assert_eq!((t["ok"].clone(), t["method"].clone()), (json!(true), json!("tcp")), "{t}");

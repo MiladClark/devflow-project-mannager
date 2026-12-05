@@ -80,25 +80,86 @@ pub fn parse_env(content: &str) -> Vec<EnvLine> {
         .collect()
 }
 
-/// `serializeEnv(lines)` — untouched pairs keep their exact original text.
+/// `serializeEnv(lines)` — untouched pairs keep their exact original text; an
+/// edited pair is rewritten as `KEY=value`, keeping a leading `export `.
 pub fn serialize_env(lines: &[EnvLine]) -> String {
+    serialize_env_with(lines, "\n")
+}
+
+/// [`serialize_env`] joined with `eol` (`"\r\n"` keeps a CRLF file CRLF).
+pub fn serialize_env_with(lines: &[EnvLine], eol: &str) -> String {
     lines
         .iter()
         .map(|l| {
             if l.kind == "pair" {
                 if let Some(key) = &l.key {
+                    let mut export = false;
                     if let Some(m) = pair_re().captures(&l.raw) {
                         if &m[2] == key.as_str() && l.value.as_deref() == Some(&m[3]) {
                             return l.raw.clone();
                         }
+                        export = m.get(1).is_some();
                     }
-                    return format!("{key}={}", l.value.as_deref().unwrap_or(""));
+                    let prefix = if export { "export " } else { "" };
+                    return format!("{prefix}{key}={}", l.value.as_deref().unwrap_or(""));
                 }
             }
             l.raw.clone()
         })
         .collect::<Vec<_>>()
-        .join("\n")
+        .join(eol)
+}
+
+/// True when the text uses Windows line endings (so a rewrite keeps them).
+pub fn uses_crlf(content: &str) -> bool {
+    content.contains("\r\n")
+}
+
+/// Previous versions of env files are kept OUTSIDE the project (they hold
+/// secrets and must never end up in git): `<data dir>/backups/env/<project>/`,
+/// the newest [`KEEP_BACKUPS`] per file.
+const KEEP_BACKUPS: usize = 10;
+
+fn backups_root() -> PathBuf {
+    devflow_core::host::try_host().map(|h| h.data_dir()).unwrap_or_else(std::env::temp_dir).join("backups").join("env")
+}
+
+fn safe_segment(s: &str) -> String {
+    let out: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' }).collect();
+    if out.is_empty() {
+        "project".into()
+    } else {
+        out
+    }
+}
+
+/// Copy `file` into the backup folder for `project_key`; returns the copy's path.
+pub fn backup_env_file(file: &Path, project_key: &str) -> std::io::Result<Option<PathBuf>> {
+    if !file.is_file() {
+        return Ok(None);
+    }
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| ".env".into());
+    let dir = backups_root().join(safe_segment(project_key));
+    std::fs::create_dir_all(&dir)?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S%.3f");
+    let dest = dir.join(format!("{name}.{stamp}.bak"));
+    std::fs::copy(file, &dest)?;
+    // prune: keep the newest KEEP_BACKUPS copies of this file
+    let prefix = format!("{name}.");
+    let mut copies: Vec<PathBuf> = std::fs::read_dir(&dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name().map(|n| n.to_string_lossy().into_owned()).is_some_and(|n| {
+                // ".env.local.2024…bak" must not count as a copy of ".env"
+                n.starts_with(&prefix) && n.ends_with(".bak") && n[prefix.len()..].starts_with(|c: char| c.is_ascii_digit())
+            })
+        })
+        .collect();
+    copies.sort();
+    while copies.len() > KEEP_BACKUPS {
+        let _ = std::fs::remove_file(copies.remove(0));
+    }
+    Ok(Some(dest))
 }
 
 /// `path.resolve(p)` — absolute, normalized, no trailing separator (except a root).
@@ -139,7 +200,8 @@ pub fn list_env_files(project_path: &Path) -> Vec<EnvFileInfo> {
         let mut out = Vec::new();
         for entry in std::fs::read_dir(project_path)? {
             let name = entry?.file_name().to_string_lossy().into_owned();
-            if !env_name_re().is_match(&name) {
+            // `.env.devflow.bak` = a backup left in the project by older versions
+            if !env_name_re().is_match(&name) || name.ends_with(".devflow.bak") || name.ends_with(".bak") {
                 continue;
             }
             let st = std::fs::metadata(project_path.join(&name))?;
@@ -168,22 +230,29 @@ fn read_env(project_id: &str, file_name: &str) -> Value {
     }
 }
 
-/// `env:write` result `{ ok, backupPath?, error? }`
-pub fn write_env_file(file: &Path, lines: &[EnvLine]) -> Value {
+/// `env:write` result `{ ok, backupPath?, error? }`. An existing file is
+/// backed up first (outside the project) and keeps its line endings.
+pub fn write_env_file(file: &Path, lines: &[EnvLine], project_key: &str) -> Value {
     let write = || -> std::io::Result<Option<String>> {
-        let mut backup = None;
-        if file.exists() {
-            let b = format!("{}.devflow.bak", file.to_string_lossy());
-            std::fs::copy(file, &b)?;
-            backup = Some(b);
-        }
-        std::fs::write(file, serialize_env(lines))?;
+        let existing = if file.is_file() { Some(String::from_utf8_lossy(&std::fs::read(file)?).into_owned()) } else { None };
+        let backup = backup_env_file(file, project_key)?.map(|p| p.to_string_lossy().into_owned());
+        let eol = if existing.as_deref().is_some_and(uses_crlf) { "\r\n" } else { "\n" };
+        std::fs::write(file, serialize_env_with(lines, eol))?;
         Ok(backup)
     };
     match write() {
         Ok(Some(b)) => json!({ "ok": true, "backupPath": b }),
         Ok(None) => json!({ "ok": true }),
-        Err(e) => json!({ "ok": false, "error": e.to_string() }),
+        Err(e) => json!({ "ok": false, "error": friendly_io_error(&e) }),
+    }
+}
+
+/// Windows reports a file held open by another program as "os error 32".
+pub fn friendly_io_error(e: &std::io::Error) -> String {
+    match e.raw_os_error() {
+        Some(32) | Some(33) => "The file is locked by another program (an editor or a running dev server). Close it and try again.".into(),
+        Some(5) => "Access denied — the file is read-only or needs administrator rights.".into(),
+        _ => e.to_string(),
     }
 }
 
@@ -216,8 +285,14 @@ pub fn register() {
             },
             _ => return Ok(json!({ "ok": false, "error": "Invalid content" })),
         };
-        Ok(write_env_file(&file, &lines))
+        Ok(write_env_file(&file, &lines, &id))
     });
+}
+
+/// Validate an env file name and resolve it inside `project_path` (shared
+/// with connections:apply, which takes the file name from the renderer).
+pub fn env_file_in(project_path: &str, file_name: &str) -> Result<PathBuf, &'static str> {
+    resolve_in_root(project_path, file_name)
 }
 
 #[cfg(test)]
@@ -257,10 +332,15 @@ mod tests {
     #[test]
     fn edited_and_new_pairs_are_rewritten() {
         let mut lines = parse_env("# c\nexport A = 1\nB=2\n");
-        lines[1].value = Some("42".into()); // edited value → normalized "KEY=value"
+        lines[1].value = Some("42".into()); // edited value → normalized "KEY=value", `export ` kept
         lines.insert(3, EnvLine { kind: "pair".into(), key: Some("NEW".into()), value: None, raw: String::new() });
         lines.push(EnvLine { kind: "comment".into(), key: None, value: None, raw: "# tail".into() });
-        assert_eq!(serialize_env(&lines), "# c\nA=42\nB=2\nNEW=\n\n# tail");
+        assert_eq!(serialize_env(&lines), "# c\nexport A=42\nB=2\nNEW=\n\n# tail");
+        // a renamed key is a rewrite too
+        let mut renamed = parse_env("OLD=1");
+        renamed[0].key = Some("NEW".into());
+        assert_eq!(serialize_env(&renamed), "NEW=1");
+        assert_eq!(serialize_env_with(&parse_env("A=1\nB=2\n"), "\r\n"), "A=1\r\nB=2\r\n");
         // a pair without a key falls back to its raw text
         let keyless = vec![EnvLine { kind: "pair".into(), key: None, value: Some("x".into()), raw: "RAW".into() }];
         assert_eq!(serialize_env(&keyless), "RAW");
@@ -295,25 +375,69 @@ mod tests {
         std::fs::write(t.path().join(".env.local"), "A=1").unwrap();
         std::fs::write(t.path().join(".env"), "B=2\n").unwrap();
         std::fs::write(t.path().join("README.md"), "x").unwrap();
+        // backups left in the project by older versions are not offered for editing
+        std::fs::write(t.path().join(".env.devflow.bak"), "OLD=1").unwrap();
         let files = list_env_files(t.path());
         let names: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, vec![".env", ".env.local"]);
         assert_eq!(files[0].size, 4);
         assert!(files[0].mtime > 0.0);
 
+        let key = format!("test-{}", std::process::id());
         let file = t.path().join(".env");
         let mut lines = parse_env(&std::fs::read_to_string(&file).unwrap());
         lines[0].value = Some("3".into());
-        let res = write_env_file(&file, &lines);
+        let res = write_env_file(&file, &lines, &key);
         assert_eq!(res["ok"], true);
-        let bak = format!("{}.devflow.bak", file.to_string_lossy());
-        assert_eq!(res["backupPath"], bak.as_str());
+        let bak = PathBuf::from(res["backupPath"].as_str().unwrap());
+        // the backup lives outside the project folder
+        assert!(!bak.starts_with(t.path()), "{bak:?}");
         assert_eq!(std::fs::read_to_string(&bak).unwrap(), "B=2\n");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "B=3\n");
+        assert!(!t.path().join(".env.devflow.bak.devflow.bak").exists());
+
+        // a CRLF file stays CRLF after an edit
+        let crlf = t.path().join(".env.local");
+        std::fs::write(&crlf, "A=1\r\nB=2\r\n").unwrap();
+        let mut lines = parse_env(&std::fs::read_to_string(&crlf).unwrap());
+        lines[1].value = Some("9".into());
+        assert_eq!(write_env_file(&crlf, &lines, &key)["ok"], true);
+        assert_eq!(std::fs::read_to_string(&crlf).unwrap(), "A=1\r\nB=9\r\n");
 
         let fresh = t.path().join(".env.test");
-        let res = write_env_file(&fresh, &parse_env("X=1"));
+        let res = write_env_file(&fresh, &parse_env("X=1"), &key);
         assert_eq!(res, json!({ "ok": true }));
         assert_eq!(list_env_files(&t.path().join("missing")), vec![]);
+
+        // only the newest KEEP_BACKUPS copies are kept. The backup root follows the
+        // global host, which ipc_tests installs while this test runs in parallel: if
+        // it moved mid-loop, run the loop again in the new place.
+        let _ = std::fs::remove_dir_all(bak.parent().unwrap());
+        let mut checked = false;
+        for _attempt in 0..3 {
+            let mut dirs = Vec::new();
+            for i in 0..(KEEP_BACKUPS + 3) {
+                std::fs::write(&file, format!("B={i}\n")).unwrap();
+                let p = backup_env_file(&file, &key).unwrap().expect("the file exists, so it is backed up");
+                dirs.push(p.parent().unwrap().to_path_buf());
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            let dir = dirs.last().unwrap().clone();
+            let moved = dirs.iter().any(|d| *d != dir);
+            if !moved {
+                let count = std::fs::read_dir(&dir)
+                    .unwrap()
+                    .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".env.2"))
+                    .count();
+                assert_eq!(count, KEEP_BACKUPS);
+                let _ = std::fs::remove_dir_all(&dir);
+                checked = true;
+                break;
+            }
+            for d in dirs {
+                let _ = std::fs::remove_dir_all(d);
+            }
+        }
+        assert!(checked, "the backup folder kept moving");
     }
 }

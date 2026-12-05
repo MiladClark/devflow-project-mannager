@@ -1,9 +1,11 @@
 //! Port of electron/lib/git.ts + electron/ipc/git.ts — repo status (cached
 //! 30 s) and serialized per-repo mutations (init/stage/unstage/commit/pull/
-//! push/fetch/addRemote).
+//! push/fetch/addRemote). The advanced workspace (branches, history, diffs,
+//! stashes, tags, the `git:op` mutations) lives in [`crate::git_ops`] and
+//! reuses the helpers here.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -17,8 +19,8 @@ use serde_json::{json, Map};
 use crate::exec::{exec_tool, ExecResult};
 use crate::jsutil::{js_trim, or_str};
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_millis(20_000);
-const NETWORK_TIMEOUT: Duration = Duration::from_millis(60_000);
+pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_millis(20_000);
+pub(crate) const NETWORK_TIMEOUT: Duration = Duration::from_millis(60_000);
 const CACHE_TTL_MS: u64 = 30_000;
 
 /// `git(cwd, args, timeoutMs = 20000)`. GIT_TERMINAL_PROMPT=0 makes
@@ -26,18 +28,41 @@ const CACHE_TTL_MS: u64 = 30_000;
 /// on an invisible username/password prompt. Git Credential Manager (which
 /// uses the credential protocol, not the tty) still works for its
 /// browser-based GitHub sign-in.
-async fn git(cwd: &str, args: &[&str], timeout: Duration) -> ExecResult {
-    let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-    exec_tool("git", &args, timeout, Some(Path::new(cwd)), &[("GIT_TERMINAL_PROMPT", "0")]).await
+///
+/// Every call also runs with `core.quotepath=false` (non-ASCII paths come back
+/// verbatim instead of octal-escaped), `GIT_MERGE_AUTOEDIT=no` and
+/// `GIT_EDITOR=true` — a GUI has no editor to open, so `merge`, `revert`,
+/// `rebase --continue` … accept their default messages instead of hanging.
+pub(crate) async fn git(cwd: &str, args: &[&str], timeout: Duration) -> ExecResult {
+    git_env(cwd, args, timeout, &[]).await
+}
+
+/// [`git`] with extra environment variables.
+pub(crate) async fn git_env(cwd: &str, args: &[&str], timeout: Duration, extra: &[(&str, &str)]) -> ExecResult {
+    let mut full: Vec<String> = Vec::with_capacity(args.len() + 2);
+    full.push("-c".into());
+    full.push("core.quotepath=false".into());
+    full.extend(args.iter().map(|s| s.to_string()));
+    let mut env: Vec<(&str, &str)> =
+        vec![("GIT_TERMINAL_PROMPT", "0"), ("GIT_MERGE_AUTOEDIT", "no"), ("GIT_EDITOR", "true")];
+    env.extend_from_slice(extra);
+    exec_tool("git", &full, timeout, Some(Path::new(cwd)), &env).await
 }
 
 /// `GitFileEntry`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GitFileEntry {
     pub path: String,
     /// porcelain XY status letters
     pub index: String,
     pub worktree: String,
+    /// the path before a rename/copy
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orig_path: Option<String>,
+    /// unmerged XY (UU, AA, DU, UD, AU, UA, DD) for conflicted paths
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -60,6 +85,22 @@ pub struct GitStatus {
     pub ahead: u64,
     pub behind: u64,
     pub has_upstream: bool,
+    /// upstream ref, e.g. `origin/main`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<String>,
+    /// full HEAD commit id (absent before the first commit)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_oid: Option<String>,
+    /// an operation that stopped half-way: merge | rebase | cherry-pick | revert | bisect
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
+    /// rebase progress (current step / total) while a rebase is stopped
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rebase_step: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rebase_total: Option<u32>,
+    /// unmerged (conflicted) paths
+    pub conflicted_count: usize,
     /// whether an `origin` remote is configured
     pub has_remote: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -83,6 +124,12 @@ impl GitStatus {
             ahead: 0,
             behind: 0,
             has_upstream: false,
+            upstream: None,
+            head_oid: None,
+            operation: None,
+            rebase_step: None,
+            rebase_total: None,
+            conflicted_count: 0,
             has_remote: false,
             remote_url: None,
             dirty_count: 0,
@@ -103,11 +150,14 @@ pub struct GitActionResult {
     pub output: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// the command line(s) that ran, for the workspace's operation log
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 impl GitActionResult {
-    fn fail(e: impl Into<String>) -> Self {
-        Self { ok: false, output: None, error: Some(e.into()) }
+    pub(crate) fn fail(e: impl Into<String>) -> Self {
+        Self { ok: false, output: None, error: Some(e.into()), command: None }
     }
 }
 
@@ -129,10 +179,15 @@ pub fn parse_porcelain_v2(stdout: &str) -> GitStatus {
         if entry.is_empty() {
             continue;
         }
-        if let Some(b) = entry.strip_prefix("# branch.head ") {
+        if let Some(oid) = entry.strip_prefix("# branch.oid ") {
+            if oid != "(initial)" {
+                st.head_oid = Some(oid.to_string());
+            }
+        } else if let Some(b) = entry.strip_prefix("# branch.head ") {
             st.branch = Some(b.to_string());
-        } else if entry.starts_with("# branch.upstream ") {
+        } else if let Some(u) = entry.strip_prefix("# branch.upstream ") {
             st.has_upstream = true;
+            st.upstream = Some(u.to_string());
         } else if entry.starts_with("# branch.ab ") {
             if let Some(m) = ab_re().captures(entry) {
                 st.ahead = m[1].parse().unwrap_or(0);
@@ -146,11 +201,15 @@ pub fn parse_porcelain_v2(stdout: &str) -> GitStatus {
             let xy = parts.get(1).copied().unwrap_or("..");
             let skip = if renamed { 9 } else { 8 };
             let file_path = parts.get(skip..).map(|p| p.join(" ")).unwrap_or_default();
-            if renamed {
-                // with -z the original path is its own NUL-terminated field
-                entries.next();
-            }
-            let e = GitFileEntry { path: file_path, index: nth_char(xy, 0), worktree: nth_char(xy, 1) };
+            // with -z the original path of a rename is its own NUL-terminated field
+            let orig_path = if renamed { entries.next().map(str::to_string) } else { None };
+            let e = GitFileEntry {
+                path: file_path,
+                index: nth_char(xy, 0),
+                worktree: nth_char(xy, 1),
+                orig_path,
+                conflict: None,
+            };
             if e.index != "." {
                 st.staged.push(e.clone());
             }
@@ -161,7 +220,15 @@ pub fn parse_porcelain_v2(stdout: &str) -> GitStatus {
             // unmerged: "u XY sub m1 m2 m3 mW h1 h2 h3 path"
             let parts: Vec<&str> = entry.split(' ').collect();
             let file_path = parts.get(10..).map(|p| p.join(" ")).unwrap_or_default();
-            st.unstaged.push(GitFileEntry { path: file_path, index: "U".into(), worktree: "U".into() });
+            let xy = parts.get(1).copied().unwrap_or("UU").to_string();
+            st.conflicted_count += 1;
+            st.unstaged.push(GitFileEntry {
+                path: file_path,
+                index: "U".into(),
+                worktree: "U".into(),
+                orig_path: None,
+                conflict: Some(xy),
+            });
         } else if let Some(p) = entry.strip_prefix("? ") {
             st.untracked.push(p.to_string());
         }
@@ -189,17 +256,65 @@ pub fn parse_last_commit(stdout: &str) -> Option<LastCommit> {
     })
 }
 
+/// The repository's git dir for `cwd`: walks up to the first `.git` — a
+/// directory, or a file holding `gitdir: <path>` (worktrees, submodules).
+pub(crate) fn find_git_dir(cwd: &str) -> Option<PathBuf> {
+    let mut dir = Some(Path::new(cwd));
+    while let Some(d) = dir {
+        let dot = d.join(".git");
+        if dot.is_dir() {
+            return Some(dot);
+        }
+        if dot.is_file() {
+            let text = std::fs::read_to_string(&dot).ok()?;
+            let target = text.lines().find_map(|l| l.trim().strip_prefix("gitdir:"))?.trim().to_string();
+            let p = PathBuf::from(&target);
+            return Some(if p.is_absolute() { p } else { d.join(p) });
+        }
+        dir = d.parent();
+    }
+    None
+}
+
+fn read_u32(p: &Path) -> Option<u32> {
+    std::fs::read_to_string(p).ok()?.trim().parse().ok()
+}
+
+/// `(operation, rebase step, rebase total)` for a repo whose git dir is `gd`.
+pub(crate) fn detect_operation(gd: &Path) -> (Option<String>, Option<u32>, Option<u32>) {
+    let rm = gd.join("rebase-merge");
+    if rm.is_dir() {
+        return (Some("rebase".into()), read_u32(&rm.join("msgnum")), read_u32(&rm.join("end")));
+    }
+    let ra = gd.join("rebase-apply");
+    if ra.is_dir() {
+        return (Some("rebase".into()), read_u32(&ra.join("next")), read_u32(&ra.join("last")));
+    }
+    let op = if gd.join("MERGE_HEAD").is_file() {
+        Some("merge")
+    } else if gd.join("CHERRY_PICK_HEAD").is_file() {
+        Some("cherry-pick")
+    } else if gd.join("REVERT_HEAD").is_file() {
+        Some("revert")
+    } else if gd.join("BISECT_LOG").is_file() {
+        Some("bisect")
+    } else {
+        None
+    };
+    (op.map(str::to_string), None, None)
+}
+
 fn cache() -> &'static Mutex<HashMap<String, GitStatus>> {
     static C: OnceLock<Mutex<HashMap<String, GitStatus>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn invalidate(cwd: &str) {
+pub(crate) fn invalidate(cwd: &str) {
     cache().lock().remove(cwd);
 }
 
 /// Per-repo FIFO lock so concurrent git mutations never overlap.
-fn repo_lock(cwd: &str) -> Arc<tokio::sync::Mutex<()>> {
+pub(crate) fn repo_lock(cwd: &str) -> Arc<tokio::sync::Mutex<()>> {
     static L: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
     L.get_or_init(|| Mutex::new(HashMap::new())).lock().entry(cwd.to_string()).or_default().clone()
 }
@@ -226,6 +341,12 @@ pub async fn get_git_status(cwd: &str, refresh: bool) -> GitStatus {
 
     let mut st = parse_porcelain_v2(&res.stdout);
     st.fetched_at = now_ms();
+    if let Some(gd) = find_git_dir(cwd) {
+        let (op, step, total) = detect_operation(&gd);
+        st.operation = op;
+        st.rebase_step = step;
+        st.rebase_total = total;
+    }
 
     let log = git(cwd, &["log", "-1", "--format=%H\x1f%s\x1f%an\x1f%cI"], DEFAULT_TIMEOUT).await;
     if log.ok() {
@@ -244,7 +365,7 @@ pub async fn get_git_status(cwd: &str, refresh: bool) -> GitStatus {
 }
 
 /// `toResult(res, failMsg)`
-fn to_result(res: &ExecResult, fail_msg: &str) -> GitActionResult {
+pub(crate) fn to_result(res: &ExecResult, fail_msg: &str) -> GitActionResult {
     if res.not_found {
         return GitActionResult::fail("Git is not installed.");
     }
@@ -252,7 +373,12 @@ fn to_result(res: &ExecResult, fail_msg: &str) -> GitActionResult {
         let e = js_trim(or_str(&res.stderr, &res.stdout));
         return GitActionResult::fail(if e.is_empty() { fail_msg } else { e });
     }
-    GitActionResult { ok: true, output: Some(js_trim(or_str(&res.stdout, &res.stderr)).to_string()), error: None }
+    GitActionResult {
+        ok: true,
+        output: Some(js_trim(or_str(&res.stdout, &res.stderr)).to_string()),
+        error: None,
+        command: None,
+    }
 }
 
 /// `string[] | 'all'`
@@ -445,6 +571,11 @@ mod tests {
             st.unstaged.iter().map(|e| (e.path.as_str(), e.index.as_str(), e.worktree.as_str())).collect();
         assert_eq!(unstaged, vec![("README.md", ".", "M"), ("both.ts", "M", "M"), ("conflict.ts", "U", "U")]);
         assert_eq!(st.staged[2].index, "R");
+        assert_eq!(st.staged[2].orig_path.as_deref(), Some("1 old/path.ts"));
+        assert_eq!(st.unstaged[2].conflict.as_deref(), Some("UU"));
+        assert_eq!(st.conflicted_count, 1);
+        assert_eq!(st.upstream.as_deref(), Some("origin/main"));
+        assert_eq!(st.head_oid.as_deref(), Some("1234567890abcdef"));
         assert_eq!(st.untracked, vec!["untracked dir/"]);
         assert_eq!(st.dirty_count, 3 + 3 + 1);
         assert!(st.git_installed && st.is_repo);
@@ -455,6 +586,7 @@ mod tests {
         let st = parse_porcelain_v2("# branch.oid (initial)\0# branch.head master\0");
         assert_eq!(st.branch.as_deref(), Some("master"));
         assert!(!st.has_upstream);
+        assert!(st.head_oid.is_none());
         assert_eq!(st.dirty_count, 0);
         let v = serde_json::to_value(&st).unwrap();
         assert!(v.get("remoteUrl").is_none());

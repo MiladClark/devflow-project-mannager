@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Activity,
@@ -74,17 +74,29 @@ export function SystemHealth() {
   const [query, setQuery] = useState('')
   const [busyPid, setBusyPid] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const inFlight = useRef(false)
 
-  const refresh = useCallback(async () => {
-    setRefreshing(true)
-    const snap = await api.getDevProcesses()
-    setSnapshot(snap)
-    setRefreshing(false)
+  /** `manual` shows the spinner; the 2.5 s background poll stays silent and never overlaps itself. */
+  const refresh = useCallback(async (manual = false) => {
+    if (inFlight.current && !manual) return
+    inFlight.current = true
+    if (manual) setRefreshing(true)
+    try {
+      const snap = await api.getDevProcesses()
+      setSnapshot(snap)
+      setLoadError(null)
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : String(e))
+    } finally {
+      inFlight.current = false
+      if (manual) setRefreshing(false)
+    }
   }, [])
 
   useEffect(() => {
-    refresh()
-    const t = setInterval(refresh, 2500)
+    void refresh(true)
+    const t = setInterval(() => void refresh(), 2500)
     return () => clearInterval(t)
   }, [refresh])
 
@@ -117,7 +129,7 @@ export function SystemHealth() {
     setBusyPid(0)
     if (res.ok) {
       notify('success', 'Process ended', label)
-      await refresh()
+      await refresh(true)
     } else {
       notify('error', 'Could not end process', res.error)
     }
@@ -138,7 +150,7 @@ export function SystemHealth() {
           </p>
         </div>
         <button
-          onClick={refresh}
+          onClick={() => void refresh(true)}
           disabled={refreshing}
           className="flex items-center gap-2 rounded-lg border border-edge px-3 py-2 text-sm text-slate-300 hover:border-accent/50 disabled:opacity-50"
         >
@@ -149,6 +161,12 @@ export function SystemHealth() {
       {!isElectron && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-200">
           Preview mode — sample process data. Real monitoring runs in the desktop app.
+        </div>
+      )}
+
+      {loadError && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 px-4 py-3 text-sm text-rose-300">
+          Could not read the process list{snapshot ? ' — showing the last good snapshot' : ''}: {loadError}
         </div>
       )}
 

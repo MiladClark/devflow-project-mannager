@@ -40,6 +40,7 @@ import { PAGES } from './lib/nav'
 import { api } from './lib/ipc'
 import { useGuestLock } from './lib/guest'
 import { onOpenShortcutHelp } from './lib/app-events'
+import { useFocusTarget } from './lib/focusTarget'
 
 function Layout() {
   const location = useLocation()
@@ -48,6 +49,8 @@ function Layout() {
   const showRail = location.pathname === '/' || location.pathname === '/projects'
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  // search results open pages with ?focus=<text>: scroll to it and flash it
+  useFocusTarget()
 
   useEffect(() => {
     if (isGuest && location.pathname !== '/') {

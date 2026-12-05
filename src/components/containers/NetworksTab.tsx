@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Network, RefreshCw, SearchX } from 'lucide-react'
+import { Network, SearchX } from 'lucide-react'
 import { useDocker } from '../../state/docker'
 import { EmptyState } from '../network/NetUi'
 import { Btn, Chip, CopyButton, ErrorBox, SearchInput } from '../data/ui'
-import { StateDot, shortId } from './bits'
+import { StateDot, shortId, DockerRetryBtn } from './bits'
 
 const COLS = 'grid items-center gap-x-4 grid-cols-[minmax(0,1.4fr)_6rem_5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.8fr)]'
 const BUILTIN: Record<string, string> = {
@@ -18,7 +18,6 @@ export function NetworksTab() {
   const containers = useDocker((s) => s.containers)
   const loaded = useDocker((s) => s.loaded.networks)
   const error = useDocker((s) => s.errors.networks)
-  const refresh = useDocker((s) => s.refresh)
   const [query, setQuery] = useState('')
 
   const rows = useMemo(() => {
@@ -34,9 +33,7 @@ export function NetworksTab() {
         title="Couldn’t list networks"
         detail={error}
         action={
-          <Btn size="sm" icon={<RefreshCw size={13} />} onClick={() => void refresh(['networks'])}>
-            Try again
-          </Btn>
+          <DockerRetryBtn kinds={['networks']} />
         }
       />
     )

@@ -42,9 +42,49 @@ function defaultConfig(detection: BuildDetection): BuildConfig {
     runTests: false,
     targets: detection.supportedTargets.slice(0, detection.isElectron ? 3 : 1),
     excludedPaths: recommendedExclusions,
-    exportDir: `${detection.projectPath}\\release\\${detection.appName}\\${detection.version}`,
+    exportDir: defaultExportDir(detection.projectPath, detection.appName, detection.version),
     namingTemplate: DEFAULT_NAMING_TEMPLATE,
   }
+}
+
+function defaultExportDir(projectPath: string, appName: string, version: string) {
+  return `${projectPath}\\release\\${appName}\\${version}`
+}
+
+/**
+ * A saved config is the user's choices from the last build, but the project
+ * keeps moving: the version in package.json is bumped, a framework or package
+ * manager changes, a target stops being buildable. Keep what the user chose,
+ * and take from the fresh detection everything they can't choose or left on
+ * "follow the project".
+ */
+function mergeSavedConfig(saved: Partial<BuildConfig>, detection: BuildDetection): BuildConfig {
+  const base = defaultConfig(detection)
+  const merged: BuildConfig = { ...base, ...saved } as BuildConfig
+  // never editable in the wizard: always the project's current state
+  merged.projectPath = detection.projectPath
+  merged.framework = detection.framework
+  merged.isElectron = detection.isElectron
+  merged.electronVersion = detection.electronVersion
+  merged.iconPath = detection.iconPath
+  merged.packageManager = detection.packageManager
+  // "use the version in package.json" means the version in package.json now
+  if (merged.versionSource === 'package' || !merged.version) merged.version = detection.version
+  // the export folder was the default one for the old version → move it along
+  const oldDefault = saved.appName && saved.version ? defaultExportDir(detection.projectPath, saved.appName, saved.version) : null
+  if (!merged.exportDir || (oldDefault && merged.exportDir === oldDefault)) {
+    merged.exportDir = defaultExportDir(detection.projectPath, merged.appName, merged.version)
+  }
+  // a target that is no longer buildable here would fail the build at preflight
+  const supported = new Set(detection.supportedTargets)
+  const targets = (merged.targets ?? []).filter((t) => supported.has(t))
+  merged.targets = targets.length ? targets : base.targets
+  merged.excludedPaths = merged.excludedPaths ?? base.excludedPaths
+  return merged
+}
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
 }
 
 interface BuildSetupState {
@@ -64,6 +104,8 @@ interface BuildSetupState {
   loadRecentPaths: () => Promise<void>
   pickProject: () => Promise<void>
   selectProject: (dir: string) => Promise<void>
+  /** Read the project again (package.json, lockfiles, targets) keeping the choices made so far. */
+  redetect: () => Promise<void>
   setConfig: (patch: Partial<BuildConfig>) => void
   toggleExclusion: (path: string) => void
   goToStep: (n: number) => void
@@ -75,6 +117,8 @@ interface BuildSetupState {
   retryBuild: () => Promise<void>
   reset: () => void
 }
+
+let preflightSeq = 0
 
 export const useBuildSetup = create<BuildSetupState>((set, get) => ({
   step: 0,
@@ -91,7 +135,11 @@ export const useBuildSetup = create<BuildSetupState>((set, get) => ({
   starting: false,
 
   loadRecentPaths: async () => {
-    set({ recentPaths: await api.buildRecentPaths() })
+    try {
+      set({ recentPaths: await api.buildRecentPaths() })
+    } catch {
+      /* the list is a convenience: an empty one is fine */
+    }
   },
 
   pickProject: async () => {
@@ -100,16 +148,46 @@ export const useBuildSetup = create<BuildSetupState>((set, get) => ({
   },
 
   selectProject: async (dir: string) => {
-    set({ detecting: true, detectError: null, detection: null, config: null })
-    const res = await api.buildDetect(dir)
-    if (res && 'error' in res) {
-      set({ detecting: false, detectError: res.error })
-      return
+    set({ detecting: true, detectError: null, detection: null, config: null, preflight: null })
+    try {
+      const res = await api.buildDetect(dir)
+      if (!res || 'error' in res) {
+        set({ detecting: false, detectError: res?.error ?? 'Could not read this project.' })
+        return
+      }
+      const detection = res as BuildDetection
+      const saved = (await api.buildGetConfig(dir).catch(() => null)) as Partial<BuildConfig> | null
+      const config = saved ? mergeSavedConfig(saved, detection) : defaultConfig(detection)
+      set({ detecting: false, detection, config, step: 0 })
+      void get().loadRecentPaths()
+    } catch (e) {
+      set({ detecting: false, detectError: errorText(e) })
     }
-    const detection = res as BuildDetection
-    const saved = await api.buildGetConfig(dir)
-    const config = (saved as BuildConfig | null) ?? defaultConfig(detection)
-    set({ detecting: false, detection, config, step: 0 })
+  },
+
+  redetect: async () => {
+    const { detection } = get()
+    if (!detection || get().detecting) return
+    set({ detecting: true })
+    try {
+      const res = await api.buildDetect(detection.projectPath)
+      if (!res || 'error' in res) {
+        // the wizard still holds the previous detection, so say it rather than
+        // replacing the wizard with an error screen
+        notify('error', 'Could not re-read the project', res?.error)
+        return
+      }
+      const fresh = res as BuildDetection
+      // keep the choices made so far in this wizard run, refresh the rest
+      const config = get().config
+      set({ detection: fresh, config: config ? mergeSavedConfig(config, fresh) : defaultConfig(fresh), preflight: null })
+      notify('success', 'Project re-read', `${fresh.appName} ${fresh.version} · ${fresh.packageManager}`)
+      if (get().step === 2) void get().runPreflightCheck()
+    } catch (e) {
+      notify('error', 'Could not re-read the project', errorText(e))
+    } finally {
+      set({ detecting: false })
+    }
   },
 
   setConfig: (patch) => set((s) => (s.config ? { config: { ...s.config, ...patch } } : s)),
@@ -129,23 +207,36 @@ export const useBuildSetup = create<BuildSetupState>((set, get) => ({
   runPreflightCheck: async () => {
     const { config } = get()
     if (!config) return
+    // a check started for an older config (e.g. before the export folder was
+    // edited) must not overwrite the answer for the current one
+    const seq = ++preflightSeq
     set({ preflighting: true })
-    const result = await api.buildPreflight(config)
-    set({ preflight: result, preflighting: false })
+    try {
+      const result = await api.buildPreflight(config)
+      if (seq === preflightSeq) set({ preflight: result, preflighting: false })
+    } catch (e) {
+      if (seq === preflightSeq) set({ preflighting: false })
+      notify('error', 'Pre-flight check failed', errorText(e))
+    }
   },
 
   startBuild: async () => {
-    const { config } = get()
-    if (!config) return
+    const { config, starting } = get()
+    if (!config || starting) return
     set({ starting: true })
-    await api.buildSaveConfig(config)
-    const res = await api.buildStart(config)
-    set({ starting: false })
-    if (!res.ok) {
-      notify('error', 'Build failed to start', res.error)
-      return
+    try {
+      await api.buildSaveConfig(config)
+      const res = await api.buildStart(config)
+      if (!res.ok) {
+        notify('error', 'Build failed to start', res.error)
+        return
+      }
+      set({ buildId: res.buildId, runState: null, logs: [], step: 3 })
+    } catch (e) {
+      notify('error', 'Build failed to start', errorText(e))
+    } finally {
+      set({ starting: false })
     }
-    set({ buildId: res.buildId, runState: null, logs: [], step: 3 })
   },
 
   cancelBuild: () => {
@@ -156,8 +247,13 @@ export const useBuildSetup = create<BuildSetupState>((set, get) => ({
   retryBuild: async () => {
     const { buildId } = get()
     if (!buildId) return
-    const res = await api.buildRetryStage(buildId)
-    if (res.ok) set({ buildId: res.buildId, runState: null, logs: [] })
+    try {
+      const res = await api.buildRetryStage(buildId)
+      if (res.ok) set({ buildId: res.buildId, runState: null, logs: [] })
+      else notify('error', 'Could not retry the build', res.error)
+    } catch (e) {
+      notify('error', 'Could not retry the build', errorText(e))
+    }
   },
 
   reset: () =>

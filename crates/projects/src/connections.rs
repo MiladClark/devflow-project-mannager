@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use devflow_core::types::ActivityLevel;
 use devflow_core::{activity, emit, handle, handle_blocking, now_ms, store, Args, Value};
-use regex::{NoExpand, Regex};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::docker::{docker_exec, get_docker_status, list_db_containers, DEFAULT_TIMEOUT};
@@ -214,6 +214,47 @@ async fn docker_auth_test(conn: &DbConnection) -> Option<ConnectionTestResult> {
     })
 }
 
+impl DbConnection {
+    /// The fields devflow-data's `internal:data.authTest` reads.
+    fn as_auth_json(&self) -> Value {
+        serde_json::json!({
+            "kind": self.kind,
+            "host": self.host,
+            "port": self.port,
+            "user": self.user,
+            "password": self.password,
+            "database": self.database,
+            "sslMode": self.ssl_mode,
+            "connectTimeout": self.connect_timeout,
+        })
+    }
+}
+
+/// Map devflow-data's `AuthTestResult` to the Connections page result.
+fn auth_result_from(conn: &DbConnection, r: &Value) -> ConnectionTestResult {
+    let ok = r.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    let latency_ms = r.get("latencyMs").and_then(Value::as_u64).unwrap_or(0);
+    let engine = if conn.kind == "postgres" { "PostgreSQL" } else { "MySQL" };
+    let message = if ok {
+        let version = r.get("version").and_then(Value::as_str).map(first_line).unwrap_or_default();
+        let db = if conn.database.is_empty() { String::new() } else { format!(" · database \"{}\"", conn.database) };
+        if version.is_empty() {
+            format!("Signed in as {}{db}", conn.user)
+        } else {
+            format!("Signed in as {} — {engine} {version}{db}", conn.user)
+        }
+    } else {
+        let m = r.get("message").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let m = if m.is_empty() { "Could not sign in".to_string() } else { m };
+        if r.get("authFailed").and_then(Value::as_bool).unwrap_or(false) {
+            format!("{m} — check the username and password")
+        } else {
+            m
+        }
+    };
+    ConnectionTestResult { ok, method: "auth", latency_ms, message, tested_at: now_ms() }
+}
+
 /// `max(1000, (connectTimeout || 5) * 1000)`
 fn probe_timeout_ms(connect_timeout: f64) -> u64 {
     let secs = if connect_timeout == 0.0 || connect_timeout.is_nan() { 5.0 } else { connect_timeout };
@@ -235,7 +276,19 @@ pub async fn test_connection(conn: &DbConnection) -> ConnectionTestResult {
             }
         }
     };
-    // port reachable; try a real credential check when a matching local container exists
+    // port reachable → log in for real, from this machine, the way the project's
+    // app will (devflow-data owns the Postgres/MySQL drivers; reached through the
+    // registry so this crate does not link them)
+    if devflow_core::registry::has_handler("internal:data.authTest") {
+        let mut v = conn.as_auth_json();
+        if let Some(o) = v.as_object_mut() {
+            o.insert("id".into(), Value::String(conn.id.clone()));
+        }
+        if let Ok(r) = devflow_core::registry::call("internal:data.authTest", vec![v]).await {
+            return auth_result_from(conn, &r);
+        }
+    }
+    // fallback: a credential check inside a matching local container
     if let Some(auth) = docker_auth_test(conn).await {
         return auth;
     }
@@ -304,20 +357,23 @@ fn is_env_key(s: &str) -> bool {
 /// file does not exist yet.
 pub fn upsert_env_line(existing: Option<&str>, var: &str, line: &str) -> (String, Option<String>) {
     let Some(content) = existing else { return (format!("{line}\n"), None) };
-    // /^VAR=(.*)$/m — `^` after \n or \r, `.` stops at any line terminator
-    let re = Regex::new(&format!(r"(?mR)^{}=({JS_DOT}*)", regex::escape(var))).expect("escaped regex");
+    // /^\s*(export\s+)?VAR\s*=(.*)$/m — `^` after \n or \r, `.` stops at any line
+    // terminator; a leading `export ` / indentation is kept on the new line
+    let re = Regex::new(&format!(r"(?mR)^([ \t]*(?:export[ \t]+)?){}[ \t]*=({JS_DOT}*)", regex::escape(var))).expect("escaped regex");
     if let Some(m) = re.captures(content) {
-        let previous = m[1].to_string();
+        let whole = m.get(0).expect("group 0");
+        let previous = m[2].to_string();
         // literal replacement (the JS replace() would also expand `$&`-style patterns)
-        let next = re.replacen(content, 1, NoExpand(line)).into_owned();
+        let next = format!("{}{}{line}{}", &content[..whole.start()], &m[1], &content[whole.end()..]);
         return (next, Some(previous));
     }
+    let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
     let mut next = content.to_string();
-    if !next.ends_with('\n') {
-        next.push('\n');
+    if !next.is_empty() && !next.ends_with('\n') {
+        next.push_str(eol);
     }
     next.push_str(line);
-    next.push('\n');
+    next.push_str(eol);
     (next, None)
 }
 
@@ -332,16 +388,29 @@ pub fn apply_to_project(conn: &DbConnection) -> Result<ApplyEnvResult, String> {
     if !is_env_key(&conn.env_var_name) {
         return Ok(ApplyEnvResult::fail("Invalid environment variable name."));
     }
-    let file = Path::new(&project.path).join(&conn.env_file);
+    if !Path::new(&project.path).is_dir() {
+        return Ok(ApplyEnvResult::fail("The project folder no longer exists."));
+    }
+    // the file name comes from the renderer: only `.env*` names inside the project root
+    let env_file = if conn.env_file.trim().is_empty() { ".env" } else { conn.env_file.trim() };
+    let file = match crate::envfiles::env_file_in(&project.path, env_file) {
+        Ok(f) => f,
+        Err(e) => return Ok(ApplyEnvResult::fail(&format!("{e}: {env_file}"))),
+    };
     let line = format!("{}={}", conn.env_var_name, build_connection_string(conn, false));
     let existing = if file.exists() {
-        let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+        let bytes = std::fs::read(&file).map_err(|e| crate::envfiles::friendly_io_error(&e))?;
         Some(String::from_utf8_lossy(&bytes).into_owned())
     } else {
         None
     };
     let (content, previous) = upsert_env_line(existing.as_deref(), &conn.env_var_name, &line);
-    std::fs::write(&file, content).map_err(|e| e.to_string())?;
+    if existing.as_deref() == Some(content.as_str()) {
+        // already up to date — nothing to write
+        return Ok(ApplyEnvResult { ok: true, file: Some(file.to_string_lossy().into_owned()), previous, error: None });
+    }
+    crate::envfiles::backup_env_file(&file, pid).map_err(|e| crate::envfiles::friendly_io_error(&e))?;
+    std::fs::write(&file, content).map_err(|e| crate::envfiles::friendly_io_error(&e))?;
     activity(
         ActivityLevel::Ok,
         "Connection Applied",
@@ -440,7 +509,13 @@ mod tests {
         assert_eq!(upsert_env_line(None, "DATABASE_URL", "DATABASE_URL=x"), ("DATABASE_URL=x\n".into(), None));
         // append, adding the missing newline
         assert_eq!(upsert_env_line(Some("A=1"), "DB", "DB=x"), ("A=1\nDB=x\n".into(), None));
-        assert_eq!(upsert_env_line(Some(""), "DB", "DB=x"), ("\nDB=x\n".into(), None));
+        assert_eq!(upsert_env_line(Some(""), "DB", "DB=x"), ("DB=x\n".into(), None));
+        // appending to a CRLF file keeps CRLF
+        assert_eq!(upsert_env_line(Some("A=1\r\n"), "DB", "DB=x"), ("A=1\r\nDB=x\r\n".into(), None));
+        assert_eq!(upsert_env_line(Some("A=1"), "DB", "DB=x").0, "A=1\nDB=x\n");
+        // `export VAR = old` is replaced in place and keeps its `export `
+        let (next, prev) = upsert_env_line(Some("# db\nexport DB = old\nB=2\n"), "DB", "DB=new");
+        assert_eq!((next.as_str(), prev.as_deref()), ("# db\nexport DB=new\nB=2\n", Some(" old")));
         // replace the first occurrence only, keeping CRLF line endings
         let (next, prev) = upsert_env_line(Some("A=1\r\nDB=old\r\nDB=older\r\n"), "DB", "DB=$&new");
         assert_eq!(next, "A=1\r\nDB=$&new\r\nDB=older\r\n");

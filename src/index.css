@@ -2283,3 +2283,19 @@ html[data-theme="calm"]:not([data-mode="light"]) {
   --cell-date: #8fcbe0;
   --cell-bin: #e5b45a;
 }
+
+/* search → "?focus=" target: a short ring + tint so the eye lands on the setting it opened */
+@keyframes search-focus-flash {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 0%, transparent); background-color: color-mix(in srgb, var(--color-accent) 0%, transparent); }
+  15% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 55%, transparent); background-color: color-mix(in srgb, var(--color-accent) 12%, transparent); }
+  70% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 40%, transparent); background-color: color-mix(in srgb, var(--color-accent) 8%, transparent); }
+  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 0%, transparent); background-color: color-mix(in srgb, var(--color-accent) 0%, transparent); }
+}
+.search-focus-flash {
+  animation: search-focus-flash 2.2s ease-out both;
+  border-radius: 0.6rem;
+  scroll-margin: 96px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-focus-flash { animation-duration: 0.01s; outline: 2px solid var(--color-accent); outline-offset: 2px; }
+}

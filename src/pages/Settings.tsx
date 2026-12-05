@@ -525,6 +525,8 @@ export function Settings() {
     setPortStatusLoading(true)
     try {
       setPortStatus(await api.getPortStatus())
+    } catch (e) {
+      notify('error', 'Could not scan ports', e instanceof Error ? e.message : String(e))
     } finally {
       setPortStatusLoading(false)
     }

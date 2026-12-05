@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Play,
   Square,
@@ -54,7 +54,23 @@ export function ProjectDetail() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const { projects, runtime, logs, projectStats, projectHistory, loadLogs } = useApp()
+  const [params, setParams] = useSearchParams()
   const [tab, setTab] = useState<Tab>('logs')
+  // `?tab=env` (e.g. from Connections → "Open in the .env tab") opens that tab once
+  const wantedTab = params.get('tab')
+  useEffect(() => {
+    if (!wantedTab) return
+    if (wantedTab in TAB_LABELS) setTab(wantedTab as Tab)
+    // drop only ?tab — search results also carry ?focus=<field> for useFocusTarget
+    setParams(
+      (cur) => {
+        const next = new URLSearchParams(cur)
+        next.delete('tab')
+        return next
+      },
+      { replace: true },
+    )
+  }, [wantedTab, setParams])
   const [hasCompose, setHasCompose] = useState(false)
   const [actionError, setActionError] = useState('')
   const [portConflict, setPortConflict] = useState<PortOwner | null>(null)

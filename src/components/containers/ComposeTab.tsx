@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom'
-import { ArrowDownToLine, FileCode2, FolderKanban, Layers, Loader2, Play, RefreshCw, RotateCcw, Square } from 'lucide-react'
+import { ArrowDownToLine, FileCode2, FolderKanban, Layers, Loader2, Play, RotateCcw, Square } from 'lucide-react'
 import { useApp } from '../../state/store'
 import { useDocker } from '../../state/docker'
 import { EmptyState } from '../network/NetUi'
 import { Btn, Chip, CopyButton, ErrorBox } from '../data/ui'
-import { ContainerTile, HealthBadge, StateBadge, runComposeAction } from './bits'
+import { ContainerTile, HealthBadge, StateBadge, runComposeAction, DockerRetryBtn } from './bits'
 
 export function ComposeTab() {
   const projects = useApp((s) => s.projects)
@@ -13,7 +13,6 @@ export function ComposeTab() {
   const loaded = useDocker((s) => s.loaded.compose)
   const error = useDocker((s) => s.errors.compose)
   const busy = useDocker((s) => s.busy)
-  const refresh = useDocker((s) => s.refresh)
 
   if (error && !compose.length)
     return (
@@ -21,9 +20,7 @@ export function ComposeTab() {
         title="Couldn’t list compose projects"
         detail={error}
         action={
-          <Btn size="sm" icon={<RefreshCw size={13} />} onClick={() => void refresh(['compose'])}>
-            Try again
-          </Btn>
+          <DockerRetryBtn kinds={['compose']} />
         }
       />
     )

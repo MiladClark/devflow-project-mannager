@@ -2,7 +2,7 @@
  * Small shared pieces for the Containers screens: state/health badges, the
  * container tile, port chips and the action/menu logic (with confirmations).
  */
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   Box,
   Copy,
@@ -12,6 +12,7 @@ import {
   Loader2,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   Skull,
   Square,
@@ -22,10 +23,33 @@ import { api } from '../../lib/ipc'
 import { confirmAction } from '../../state/confirm'
 import { notify } from '../../state/notifications'
 import { dockerWriteBlocked, useRemote } from '../../state/remote'
-import { useDocker } from '../../state/docker'
+import { useDocker, type DockerListKind } from '../../state/docker'
 import { EngineLogo } from '../data/EngineLogo'
-import { Chip, copyText, type MenuItemDef } from '../data/ui'
+import { Btn, Chip, copyText, type MenuItemDef } from '../data/ui'
 import type { ContainerAction, ContainerState, ContainerSummary, PortBinding } from '../../shared/data'
+
+/** "Try again" for a failed Docker list: spins until the re-fetch answers. */
+export function DockerRetryBtn({ kinds, label = 'Try again' }: { kinds?: DockerListKind[]; label?: string }) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <Btn
+      size="sm"
+      busy={busy}
+      disabled={busy}
+      icon={<RefreshCw size={13} />}
+      onClick={async () => {
+        setBusy(true)
+        try {
+          await useDocker.getState().refresh(kinds)
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      {label}
+    </Btn>
+  )
+}
 
 export const shortId = (id: string) => id.replace(/^sha256:/, '').slice(0, 12)
 

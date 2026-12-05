@@ -993,6 +993,29 @@ pub fn register() {
         };
         Ok(scripts)
     });
+    // [projectId, patch?] — the exact dev command + env Start will use, with the
+    // Settings form's unsaved values (patch) applied; null in the patch clears a field
+    handle("runner:previewCommand", |a: Args| async move {
+        let Some(p) = store::project(&id_arg(&a)) else { return Ok(Value::Null) };
+        let p = match a.raw(1) {
+            Value::Object(patch) => {
+                let mut v = serde_json::to_value(&p).map_err(|e| e.to_string())?;
+                if let Some(o) = v.as_object_mut() {
+                    for (k, val) in patch {
+                        if val.is_null() {
+                            o.remove(k);
+                        } else {
+                            o.insert(k.clone(), val.clone());
+                        }
+                    }
+                }
+                serde_json::from_value::<Project>(v).unwrap_or(p)
+            }
+            _ => p,
+        };
+        let (command, env, warning) = build_run_command(&p);
+        Ok(json!({ "command": command, "env": env, "warning": warning }))
+    });
     handle("runner:getRuntime", |_a: Args| async move { Ok(runtime_snapshot()) });
     handle("runner:getLogs", |a: Args| async move { Ok(get_logs(&id_arg(&a))) });
     handle("runner:clearLogs", |a: Args| async move {

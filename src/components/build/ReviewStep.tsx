@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { AlertTriangle, FolderOpen, FolderSearch, Loader2, RotateCcw, XCircle } from 'lucide-react'
 import { api } from '../../lib/ipc'
 import { useBuildSetup } from '../../state/buildSetup'
@@ -10,11 +10,18 @@ function parentDir(p: string): string {
 export function ReviewStep() {
   const { detection, config, setConfig, preflight, preflighting, runPreflightCheck } = useBuildSetup()
 
+  // check on entering the step, and again (debounced) whenever the export
+  // folder changes: "Start Build" is gated on this result, so it must describe
+  // the folder that will actually be used
+  const exportDir = config?.exportDir
+  const entered = useRef(false)
   useEffect(() => {
-    void runPreflightCheck()
-    // re-run only when the step is entered; individual field edits use the manual "Recheck" button
+    const delay = entered.current ? 500 : 0
+    entered.current = true
+    const t = setTimeout(() => void runPreflightCheck(), delay)
+    return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [exportDir])
 
   if (!detection || !config) return null
 

@@ -19,6 +19,8 @@ import type {
   DbConnection,
   ConnectionTestResult,
   ApplyEnvResult,
+  ProjectInspection,
+  RunCommandPreview,
   ToolStatus,
   ToolInstallOptions,
   InstallState,
@@ -59,18 +61,26 @@ import type {
 import type { NetworkApi } from '../shared/network'
 import type { DataApi } from '../shared/data'
 import type { RemoteApi } from '../shared/remote'
+import type { GitApi } from '../shared/git'
 import { createNetworkMock } from './net-mock'
 import { attachDataMock } from './data-mock'
+import { attachGitMock } from './git-mock'
 // Direct (not side-effect) import: guarantees the bridge evaluates before this
 // module in the production bundle — see the note on `tauriApi`.
 import { tauriApi } from './tauri-bridge'
 
 /** window.api — the desktop backend surface (network control lives in NetworkApi, the Data workspace in DataApi, SSH hosts in RemoteApi). */
-export interface Api extends NetworkApi, DataApi, RemoteApi {
+export interface Api extends NetworkApi, DataApi, RemoteApi, GitApi {
   listProjects(): Promise<Project[]>
   importProject(): Promise<{ ok: boolean; project?: Project; error?: string }>
   removeProject(id: string): Promise<boolean>
   updateProject(id: string, patch: Partial<Project>): Promise<Project | undefined>
+  /** Read the project's files: scripts, port, Node version, package manager… (null if the project is gone). */
+  projectsInspect(id: string, runCommand?: string): Promise<ProjectInspection | null>
+  /** Detect framework, output folder, default port and package manager again and save them. */
+  projectsRedetect(id: string): Promise<Project | null>
+  /** The command the runner would start this project with, optionally with unsaved settings applied. */
+  runnerPreviewCommand(id: string, patch?: Partial<Project>): Promise<RunCommandPreview | null>
   openFolder(id: string): Promise<void>
   openOutput(id: string): Promise<void>
   openInEditor(id: string, editor?: PreferredEditor): Promise<{ ok: boolean; error?: string }>
@@ -363,7 +373,7 @@ function createMockApi(): Api {
     'mock-2': { status: 'stopped' },
   }
   const noopUnsub = () => {}
-  const base: Omit<Api, keyof DataApi | keyof RemoteApi> = {
+  const base: Omit<Api, keyof DataApi | keyof RemoteApi | keyof GitApi> = {
     listProjects: async () => projects,
     importProject: async () => ({ ok: false, error: 'Not available in browser preview' }),
     removeProject: async () => true,
@@ -371,6 +381,48 @@ function createMockApi(): Api {
       const p = projects.find((x) => x.id === id)
       if (p) Object.assign(p, patch)
       return p
+    },
+    projectsInspect: async (id, runCommand) => {
+      const p = projects.find((x) => x.id === id)
+      if (!p) return null
+      return {
+        exists: true,
+        hasPackageJson: true,
+        name: p.name,
+        scripts: [
+          { name: 'dev', command: 'vite --port 5173' },
+          { name: 'build', command: 'tsc -b && vite build' },
+          { name: 'preview', command: 'vite preview' },
+          { name: 'lint', command: 'eslint .' },
+        ],
+        packageManager: 'pnpm',
+        packageManagerSource: 'pnpm-lock.yaml',
+        framework: p.framework,
+        frameworks: p.frameworks,
+        outputDir: p.outputDir,
+        defaultPort: p.defaultPort,
+        detectedRunCommand: 'pnpm run dev',
+        detectedBuildCommand: 'pnpm run build',
+        port: { value: runCommand?.includes('preview') ? 4173 : 5173, source: runCommand?.includes('preview') ? 'vite preview default' : 'package.json scripts.dev (--port)' },
+        nodeVersion: { value: '20', source: '.nvmrc' },
+        composeFiles: [],
+        envFiles: ['.env', '.env.local'],
+        lockfiles: ['pnpm-lock.yaml'],
+        nodeModules: true,
+      }
+    },
+    projectsRedetect: async (id) => projects.find((x) => x.id === id) ?? null,
+    runnerPreviewCommand: async (id, patch) => {
+      const p = projects.find((x) => x.id === id)
+      if (!p) return null
+      const merged = { ...p, ...patch }
+      const cmd = merged.runCommand?.trim() || 'pnpm run dev'
+      const port = merged.preferredPort
+      return {
+        command: port && /vite/.test(cmd) ? `${cmd} --port ${port} --strictPort` : cmd,
+        env: port ? [['PORT', String(port)]] : [],
+        warning: null,
+      }
     },
     openFolder: async () => {},
     openOutput: async () => {},
@@ -750,7 +802,8 @@ function createMockApi(): Api {
     ...createNetworkMock(),
   }
   // Data workspace — simulated sources, databases, Docker engine and shells
-  return attachDataMock(base)
+  // Git workspace — a simulated repository with history, branches, stashes and GitHub
+  return attachGitMock(attachDataMock(base))
 }
 
 /** Derives a plausible eligibility badge from the mock project list, for browser-preview UI checks. */

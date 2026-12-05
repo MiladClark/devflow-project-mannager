@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { dockerWriteBlocked } from '../../state/remote'
-import { ArrowDown, ArrowUp, CheckCircle2, CloudDownload, Copy, Layers, Loader2, RefreshCw, SearchX, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, CheckCircle2, CloudDownload, Copy, Layers, Loader2, SearchX, Trash2 } from 'lucide-react'
 import { api } from '../../lib/ipc'
 import { fmtAgo, fmtBytes, fmtDateTime } from '../../lib/data-format'
 import { confirmAction } from '../../state/confirm'
@@ -8,7 +8,7 @@ import { notify } from '../../state/notifications'
 import { useDocker } from '../../state/docker'
 import { EmptyState } from '../network/NetUi'
 import { Btn, Chip, Dialog, ErrorBox, IconBtn, SearchInput, copyText, useContextMenu } from '../data/ui'
-import { shortId } from './bits'
+import { shortId, DockerRetryBtn } from './bits'
 import type { ImageInfo, PullProgress } from '../../shared/data'
 
 type SortKey = 'name' | 'size' | 'created'
@@ -99,9 +99,7 @@ export function ImagesTab() {
         title="Couldn’t list images"
         detail={error}
         action={
-          <Btn size="sm" icon={<RefreshCw size={13} />} onClick={() => void refresh(['images'])}>
-            Try again
-          </Btn>
+          <DockerRetryBtn kinds={['images']} />
         }
       />
     )

@@ -37,6 +37,7 @@ export function Servers() {
   const error = useRemote((s) => s.error)
   const [editing, setEditing] = useState<RemoteHost | null>(null)
   const [adding, setAdding] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
 
   const order = { production: 0, staging: 1, development: 2 }
   const sorted = [...hosts].sort((a, b) => order[a.environment] - order[b.environment] || a.name.localeCompare(b.name))
@@ -58,8 +59,19 @@ export function Servers() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <IconBtn label="Refresh" onClick={() => void useRemote.getState().load()}>
-            <RefreshCw size={15} />
+          <IconBtn
+            label="Refresh"
+            disabled={refreshing}
+            onClick={async () => {
+              setRefreshing(true)
+              try {
+                await useRemote.getState().load()
+              } finally {
+                setRefreshing(false)
+              }
+            }}
+          >
+            <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
           </IconBtn>
           <Btn variant="primary" icon={<Plus size={15} />} onClick={() => setAdding(true)}>
             Add server

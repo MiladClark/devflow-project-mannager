@@ -24,10 +24,23 @@ function ComposeStack({ projectId }: { projectId: string }) {
   const [logs, setLogs] = useState<LogLine[]>([])
 
   async function refresh() {
-    const f = await api.composeDetect(projectId)
-    setFile(f)
-    if (f) setStatus(await api.composePs(projectId))
-    else setStatus(null)
+    try {
+      const f = await api.composeDetect(projectId)
+      setFile(f)
+      if (f) setStatus(await api.composePs(projectId))
+      else setStatus(null)
+    } catch (e) {
+      notify('error', 'Could not read the compose stack', e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  async function manualRefresh() {
+    setBusy('refresh')
+    try {
+      await refresh()
+    } finally {
+      setBusy(null)
+    }
   }
 
   useEffect(() => {
@@ -40,17 +53,22 @@ function ComposeStack({ projectId }: { projectId: string }) {
 
   async function act(kind: 'up' | 'down' | 'logs') {
     setBusy(kind)
-    if (kind === 'up') {
-      const res = await api.composeUp(projectId)
-      if (!res.ok) notify('error', 'Compose up failed', res.error)
-      else notify('success', 'Stack started', file ?? 'docker compose')
-    } else if (kind === 'down') {
-      const res = await api.composeDown(projectId)
-      if (!res.ok) notify('error', 'Compose down failed', res.error)
-    } else {
-      await api.composeLogs(projectId)
+    try {
+      if (kind === 'up') {
+        const res = await api.composeUp(projectId)
+        if (!res.ok) notify('error', 'Compose up failed', res.error)
+        else notify('success', 'Stack started', file ?? 'docker compose')
+      } else if (kind === 'down') {
+        const res = await api.composeDown(projectId)
+        if (!res.ok) notify('error', 'Compose down failed', res.error)
+      } else {
+        await api.composeLogs(projectId)
+      }
+    } catch (e) {
+      notify('error', `Compose ${kind} failed`, e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(null)
     }
-    setBusy(null)
     await refresh()
   }
 
@@ -90,10 +108,10 @@ function ComposeStack({ projectId }: { projectId: string }) {
           <button
             type="button"
             disabled={!!busy}
-            onClick={() => void refresh()}
-            className="flex items-center gap-1.5 rounded-lg border border-edge px-3 py-1.5 text-xs text-slate-400 hover:border-accent/50"
+            onClick={() => void manualRefresh()}
+            className="flex items-center gap-1.5 rounded-lg border border-edge px-3 py-1.5 text-xs text-slate-400 hover:border-accent/50 disabled:opacity-40"
           >
-            <RotateCcw size={13} /> Refresh
+            <RotateCcw size={13} className={busy === 'refresh' ? 'animate-spin' : ''} /> Refresh
           </button>
         </div>
       </div>

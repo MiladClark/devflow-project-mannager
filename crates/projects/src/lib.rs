@@ -10,6 +10,8 @@
 //! * `electron/ipc/connections.ts` → [`connections`] (connections:*)
 //! * `electron/lib/docker.ts` + `electron/ipc/docker.ts` → [`docker`] (docker:*)
 //! * `electron/lib/git.ts` + `electron/ipc/git.ts`       → [`git`] (git:*)
+//! * Git workspace (branches, history, diffs, stashes, tags, `git:op`) → [`git_ops`]
+//! * GitHub through the `gh` CLI (gh:*) → [`github`]
 //! * `electron/lib/autostart.ts`   → [`autostart`]
 //!
 //! The `ports:*` channels that used to live in projects.ts are registered by
@@ -23,7 +25,10 @@ pub mod docker;
 pub mod editor;
 pub mod envfiles;
 mod exec;
+pub mod inspect;
 pub mod git;
+pub mod git_ops;
+pub mod github;
 #[cfg(test)]
 mod ipc_tests;
 mod jsutil;
@@ -36,11 +41,14 @@ pub use projects::{import_project_from_path, notify_changed};
 /// Register IPC handlers / event subscriptions. Called once before the window opens.
 pub fn register() {
     projects::register();
+    inspect::register();
     envfiles::register();
     backup::register();
     connections::register();
     docker::register();
     git::register();
+    git_ops::register();
+    github::register();
 }
 
 /// Start background work (pollers, servers). Called once after the window exists.

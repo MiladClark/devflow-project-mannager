@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Check, FolderOpen, History, LayoutGrid, Loader2, Package, RotateCcw } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, FolderOpen, History, LayoutGrid, Loader2, Package, RefreshCw, RotateCcw } from 'lucide-react'
 import { useApp } from '../state/store'
 import { useEntitlements } from '../lib/entitlements'
 import { UpgradePrompt } from '../components/UpgradePrompt'
@@ -143,7 +143,7 @@ function StepIndicator({ step }: { step: number }) {
 }
 
 function Wizard() {
-  const { step, config, preflight, runState, starting, next, back, reset, startBuild } = useBuildSetup()
+  const { step, config, preflight, preflighting, runState, starting, detecting, next, back, reset, startBuild, redetect } = useBuildSetup()
   if (!config) return null
 
   const canNext = step === 0 || (step === 1 && config.targets.length > 0)
@@ -151,15 +151,27 @@ function Wizard() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <StepIndicator step={step} />
-        <button
-          onClick={() => reset()}
-          disabled={isBuilding}
-          className="flex items-center gap-1.5 rounded-lg border border-edge px-3 py-1.5 text-xs text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-30"
-        >
-          <RotateCcw size={12} /> Start Over
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {step < 3 && (
+            <button
+              onClick={() => void redetect()}
+              disabled={detecting}
+              title="Read package.json, lockfiles and build targets again, keeping the choices made so far"
+              className="flex items-center gap-1.5 rounded-lg border border-edge px-3 py-1.5 text-xs text-slate-400 hover:border-accent/50 hover:text-slate-200 disabled:opacity-40"
+            >
+              <RefreshCw size={12} className={detecting ? 'animate-spin' : ''} /> Re-read project
+            </button>
+          )}
+          <button
+            onClick={() => reset()}
+            disabled={isBuilding}
+            className="flex items-center gap-1.5 rounded-lg border border-edge px-3 py-1.5 text-xs text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-30"
+          >
+            <RotateCcw size={12} /> Start Over
+          </button>
+        </div>
       </div>
 
       {step === 0 && <DetectionStep />}
@@ -188,8 +200,8 @@ function Wizard() {
           ) : (
             <button
               onClick={() => void startBuild()}
-              disabled={!preflight?.ok || starting}
-              title={!preflight?.ok ? 'Resolve preflight errors first' : undefined}
+              disabled={!preflight?.ok || preflighting || starting}
+              title={preflighting ? 'Checking…' : !preflight?.ok ? 'Resolve preflight errors first' : undefined}
               className="flex items-center gap-2 rounded-lg bg-accent px-5 py-2 text-sm font-semibold text-accent-fg hover:bg-cyan-300 disabled:opacity-40"
             >
               {starting ? <Loader2 size={15} className="animate-spin" /> : <ArrowRight size={15} />} Start Build
@@ -264,7 +276,15 @@ export function BuildSetup() {
         ) : (
           <div className="flex items-center gap-2 py-16 text-sm text-slate-500">
             {detectError ? (
-              <span className="text-rose-300">{detectError}</span>
+              <div className="flex flex-col items-start gap-3">
+                <span className="text-rose-300">{detectError}</span>
+                <button
+                  onClick={() => void selectProject(project!.path)}
+                  className="flex items-center gap-1.5 rounded-lg border border-edge px-3 py-1.5 text-xs text-slate-300 hover:border-accent/50"
+                >
+                  <RefreshCw size={12} /> Try again
+                </button>
+              </div>
             ) : (
               <>
                 <Loader2 size={16} className="animate-spin" /> Inspecting project…

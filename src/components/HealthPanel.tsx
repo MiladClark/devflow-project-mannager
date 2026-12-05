@@ -49,8 +49,13 @@ export function HealthPanel({ projectId }: { projectId: string }) {
   const entitlements = useEntitlements()
 
   const load = useCallback(async () => {
-    setReport(await api.healthGet(projectId))
-    setInitialLoad(false)
+    try {
+      setReport(await api.healthGet(projectId))
+    } catch {
+      setReport(null)
+    } finally {
+      setInitialLoad(false)
+    }
   }, [projectId])
 
   useEffect(() => {
@@ -83,7 +88,15 @@ export function HealthPanel({ projectId }: { projectId: string }) {
     <div className="flex max-w-3xl flex-col gap-4">
       <div className="flex items-center gap-3">
         <button
-          onClick={() => api.healthScan(projectId)}
+          onClick={async () => {
+            // show "Queued…" at once; the backend's status events take over from here
+            setPhase('queued')
+            try {
+              await api.healthScan(projectId)
+            } catch {
+              setPhase(null)
+            }
+          }}
           disabled={scanning || !isElectron}
           className="flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg hover:bg-cyan-300 disabled:opacity-40"
         >

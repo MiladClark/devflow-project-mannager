@@ -276,6 +276,10 @@ export interface GitFileEntry {
   /** porcelain XY status letters */
   index: string
   worktree: string
+  /** the path before a rename/copy */
+  origPath?: string
+  /** unmerged XY (UU, AA, DU, UD, AU, UA, DD) for conflicted paths */
+  conflict?: string
 }
 
 export interface GitStatus {
@@ -285,6 +289,16 @@ export interface GitStatus {
   ahead: number
   behind: number
   hasUpstream: boolean
+  /** upstream ref, e.g. `origin/main` */
+  upstream?: string
+  /** full HEAD commit id (absent before the first commit) */
+  headOid?: string
+  /** an operation that stopped half-way */
+  operation?: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect'
+  rebaseStep?: number
+  rebaseTotal?: number
+  /** unmerged (conflicted) paths */
+  conflictedCount?: number
   /** whether an `origin` remote is configured */
   hasRemote: boolean
   remoteUrl?: string
@@ -300,6 +314,8 @@ export interface GitActionResult {
   ok: boolean
   output?: string
   error?: string
+  /** the command line(s) that ran (Git workspace operation log) */
+  command?: string
 }
 
 // ---- health ----
@@ -584,7 +600,8 @@ export interface DbConnection {
   connectTimeout: number
   extraParams: string
   envVarName: string
-  envFile: '.env' | '.env.local' | '.env.development'
+  /** env file in the project root that Apply writes to: .env, .env.local, .env.development or any other .env.* */
+  envFile: string
   lastTest?: ConnectionTestResult
   createdAt: number
 }
@@ -602,6 +619,47 @@ export interface ApplyEnvResult {
   file?: string
   previous?: string
   error?: string
+}
+
+// ---- project inspection (what the project's own files say) ----
+
+/** A value read from the project, with the file it came from. */
+export interface Detected<T> {
+  value: T
+  /** e.g. ".nvmrc", "package.json engines.node (>=20)", "vite.config.ts" */
+  source: string
+}
+
+export interface ProjectInspection {
+  exists: boolean
+  hasPackageJson: boolean
+  packageJsonError?: string
+  name?: string
+  scripts: { name: string; command: string }[]
+  packageManager: PackageManager
+  /** "pnpm-lock.yaml", "package.json packageManager", "default" */
+  packageManagerSource: string
+  framework: Framework
+  frameworks: string[]
+  outputDir: string
+  defaultPort: number
+  /** what DevFlow would run with an empty run command */
+  detectedRunCommand: string
+  detectedBuildCommand: string
+  /** the port the dev server will listen on, from its script, .env or framework config */
+  port?: Detected<number>
+  nodeVersion?: Detected<string>
+  composeFiles: string[]
+  envFiles: string[]
+  lockfiles: string[]
+  nodeModules: boolean
+}
+
+/** The exact command and extra environment DevFlow would start the dev server with. */
+export interface RunCommandPreview {
+  command: string
+  env: [string, string][]
+  warning?: string | null
 }
 
 // ---- Build & Setup ----

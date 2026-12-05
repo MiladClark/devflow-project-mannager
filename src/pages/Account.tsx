@@ -75,8 +75,13 @@ function UpdateSection({ serverUrl }: { serverUrl: string }) {
 
   async function check() {
     setChecking(true)
-    setResult(await api.checkUpdates())
-    setChecking(false)
+    try {
+      setResult(await api.checkUpdates())
+    } catch (e) {
+      notify('error', 'Could not check for updates', e instanceof Error ? e.message : String(e))
+    } finally {
+      setChecking(false)
+    }
   }
 
   async function updateNow() {

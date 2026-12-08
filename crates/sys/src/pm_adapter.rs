@@ -248,6 +248,54 @@ pub fn audit_command(pm: PackageManager, yarn_major: Option<u32>) -> PackageMana
     PackageManagerCommand::new(package_manager_executable(pm), ["audit", "--json"])
 }
 
+/// Update all dependencies within their wanted semver ranges (`<pm> update` / `yarn upgrade` / `yarn up`).
+pub fn update_all_command(pm: PackageManager, yarn_major: Option<u32>) -> PackageManagerCommand {
+    match pm {
+        PackageManager::Npm => PackageManagerCommand::new("npm", ["update"]),
+        PackageManager::Pnpm => PackageManagerCommand::new("pnpm", ["update"]),
+        PackageManager::Yarn => {
+            if yarn_major.is_some_and(|m| m >= 2) {
+                PackageManagerCommand::new("yarn", ["up"])
+            } else {
+                PackageManagerCommand::new("yarn", ["upgrade"])
+            }
+        }
+        PackageManager::Bun => PackageManagerCommand::new("bun", ["update"]),
+    }
+}
+
+/// Update specific packages either within wanted ranges or to explicit specs (`pkg@latest` / `pkg@1.2.3`).
+pub fn update_packages_command(
+    pm: PackageManager,
+    specs: &[String],
+    dev: bool,
+    force_add: bool,
+    yarn_major: Option<u32>,
+) -> PackageManagerCommand {
+    if force_add {
+        let refs: Vec<&str> = specs.iter().map(String::as_str).collect();
+        return add_packages_command(pm, &refs, dev);
+    }
+    let mut cmd = update_all_command(pm, yarn_major);
+    cmd.args.extend(specs.iter().cloned());
+    cmd
+}
+
+/// Auto-fix audit vulnerabilities where supported (`npm audit fix [--force]`, `pnpm audit --fix`).
+pub fn audit_fix_command(pm: PackageManager, force: bool) -> Option<PackageManagerCommand> {
+    match pm {
+        PackageManager::Npm => {
+            let mut args = vec!["audit".to_string(), "fix".to_string()];
+            if force {
+                args.push("--force".to_string());
+            }
+            Some(PackageManagerCommand { executable: "npm".into(), args })
+        }
+        PackageManager::Pnpm => Some(PackageManagerCommand::new("pnpm", ["audit", "--fix"])),
+        PackageManager::Yarn | PackageManager::Bun => None,
+    }
+}
+
 /// `quoteArg` — leave `^[A-Za-z0-9_@%+=:,./\\*-]+$` tokens bare, otherwise
 /// wrap in double quotes with `"` escaped as `\"`.
 pub fn quote_arg(arg: &str) -> String {

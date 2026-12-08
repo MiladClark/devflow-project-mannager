@@ -128,6 +128,8 @@ struct RunningProc {
     /// the running URL was (or is being) applied — TS raced here and could
     /// apply it twice
     url_applied: AtomicBool,
+    /// Interactive stdin writer for answering prompts (e.g. "Port in use? (Y/n)").
+    stdin_tx: Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>,
 }
 
 #[derive(Default)]
@@ -183,6 +185,7 @@ fn insert_proc(project_id: &str, pid: u32, kind: Kind) -> Arc<RunningProc> {
         kind,
         expecting_exit: AtomicBool::new(false),
         url_applied: AtomicBool::new(false),
+        stdin_tx: Mutex::new(None),
     });
     let mut st = STATE.lock();
     st.procs.insert(project_id.to_string(), rp.clone());
@@ -191,10 +194,24 @@ fn insert_proc(project_id: &str, pid: u32, kind: Kind) -> Arc<RunningProc> {
     rp
 }
 
+fn send_input(project_id: &str, data: &str) -> bool {
+    let Some(rp) = current_proc(project_id) else {
+        return false;
+    };
+    let guard = rp.stdin_tx.lock();
+    if let Some(tx) = guard.as_ref() {
+        tx.send(data.to_string()).is_ok()
+    } else {
+        false
+    }
+}
+
 fn remove_proc(project_id: &str, gen: u64) {
     let mut st = STATE.lock();
     if st.procs.get(project_id).is_some_and(|p| p.gen == gen) {
-        st.procs.remove(project_id);
+        if let Some(rp) = st.procs.remove(project_id) {
+            *rp.stdin_tx.lock() = None;
+        }
         runtime::set_running_pid(project_id, None);
     }
 }
@@ -266,12 +283,23 @@ fn clear_logs(project_id: &str) {
 // ---------------------------------------------------------------------------
 // port / URL detection
 
-/// `URL_RE` — first `http(s)://localhost|127.0.0.1|0.0.0.0|[::]|[::1]:<port>`.
+/// `URL_RE` — first `http(s)://localhost|127.0.0.1|0.0.0.0|[::]|[::1]:<port>`,
+/// with fallback for `listening on (port )?:<port>`.
 pub fn detect_port(text: &str) -> Option<u16> {
-    static RE: LazyLock<Regex> = LazyLock::new(|| {
+    static URL_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d+)").expect("static regex")
     });
-    RE.captures(text)?.get(1)?.as_str().parse().ok()
+    if let Some(port) = URL_RE.captures(text).and_then(|c| c.get(1)).and_then(|m| m.as_str().parse().ok()) {
+        return Some(port);
+    }
+    static LISTEN_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\blistening\s+(?:on|at)\s+(?:port\s+|:)(\d{2,5})\b").expect("static regex")
+    });
+    LISTEN_RE
+        .captures(text)
+        .and_then(|c| c.get(1))
+        .and_then(|m| m.as_str().parse::<u16>().ok())
+        .filter(|&p| p >= 1)
 }
 
 /// How a run command reaches the dev script, which decides how extra CLI
@@ -361,6 +389,18 @@ pub fn build_run_command(p: &Project) -> (String, Vec<(String, String)>, Option<
     (cmd, extra, warning)
 }
 
+/// Effective port a project will listen on: preferred port, else script-pinned port, else default port.
+fn effective_port(p: &Project, cmd: &str) -> u16 {
+    if let Some(port) = p.preferred_port.filter(|&n| n != 0) {
+        return port;
+    }
+    let inv = parse_invocation(cmd);
+    if let Some(pinned) = inv.script.as_deref().and_then(|s| read_script(&p.path, s)).and_then(|body| pinned_port(&body)) {
+        return pinned;
+    }
+    p.default_port
+}
+
 fn fmt_code(code: Option<i32>) -> String {
     code.map_or_else(|| "null".to_string(), |c| c.to_string())
 }
@@ -368,14 +408,19 @@ fn fmt_code(code: Option<i32>) -> String {
 // ---------------------------------------------------------------------------
 // spawning
 
-/// `spawnEnv`: process env (PATH refreshed) + node-version env + project env +
-/// extra + `NO_COLOR=1 FORCE_COLOR=0`; returns the command prefix too.
+/// `spawnEnv`: process env (PATH refreshed + optional node bin dir) + node-version env +
+/// project env + extra + `NO_COLOR=1 FORCE_COLOR=0`; returns the command prefix too.
 async fn spawn_env(p: &Project, extra: &[(String, String)]) -> (Vec<(String, String)>, String) {
     let node = resolve_node_env(p).await;
     if let Some(w) = &node.warning {
         push_log(&p.id, LogStream::Sys, w);
     }
-    let mut env: Vec<(String, String)> = vec![("PATH".into(), spawn_path().await)];
+    let mut path_val = spawn_path().await;
+    if let Some(dir) = &node.path_prepend {
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        path_val = format!("{dir}{sep}{path_val}");
+    }
+    let mut env: Vec<(String, String)> = vec![("PATH".into(), path_val)];
     env.extend(node.env);
     for (k, v) in &p.env {
         let v = match v {
@@ -469,6 +514,18 @@ fn monitor(project_id: String, mut child: tokio::process::Child, rp: Arc<Running
         })
     };
     let stdin = child.stdin.take();
+    let stdin_task = stdin.map(|mut s| {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        *rp.stdin_tx.lock() = Some(tx);
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            while let Some(data) = rx.recv().await {
+                if s.write_all(data.as_bytes()).await.is_err() || s.flush().await.is_err() {
+                    break;
+                }
+            }
+        })
+    });
     let readers: Vec<tokio::task::JoinHandle<()>> = [
         child.stdout.take().map(|o| tokio::spawn(read_stream(o, LogStream::Out, sink.clone()))),
         child.stderr.take().map(|e| tokio::spawn(read_stream(e, LogStream::Err, sink.clone()))),
@@ -479,7 +536,10 @@ fn monitor(project_id: String, mut child: tokio::process::Child, rp: Arc<Running
 
     tokio::spawn(async move {
         let status = child.wait().await;
-        drop(stdin);
+        *rp.stdin_tx.lock() = None;
+        if let Some(t) = stdin_task {
+            t.abort();
+        }
         let code = status.ok().and_then(|s| s.code());
         // let the pipes drain (Node's 'exit' can fire before the last 'data';
         // a lingering grandchild may hold the pipe open, so bound the wait)
@@ -661,17 +721,19 @@ pub async fn start_project(project_id: &str) -> ActionResult {
     }
     let Some(p) = store::project(project_id) else { return ActionResult::fail("Project not found") };
     let Some(_slot) = try_reserve(project_id) else { return ActionResult::fail("Project is already running") };
-    if p.run_command.is_empty() {
-        return ActionResult::fail("No run command configured");
-    }
 
     // pre-flight: Node / package manager / dependencies must be ready
     if let Some(issue) = preflight(&p, false).await {
         return ActionResult::blocked(issue);
     }
 
+    let (cmd, extra_env, port_warning) = build_run_command(&p);
+    if cmd.trim().is_empty() {
+        return ActionResult::fail("No run command configured");
+    }
+
     // pre-flight: surface an occupied port with its owning process
-    let wanted = p.port();
+    let wanted = effective_port(&p, &cmd);
     if wanted != 0 && !devflow_sys::ports::is_port_free(wanted).await {
         if let Some(owner) = devflow_sys::port_owner::get_port_owner(wanted).await {
             return ActionResult {
@@ -684,9 +746,26 @@ pub async fn start_project(project_id: &str) -> ActionResult {
         return ActionResult::fail(format!("Port {wanted} is already in use."));
     }
 
-    let (cmd, extra_env, port_warning) = build_run_command(&p);
     if let Some(w) = port_warning {
         push_log(project_id, LogStream::Sys, &w);
+    }
+
+    // Helpful hint when the run command invokes a different package manager than the project's lockfile/packageManager.
+    let detected_pm = resolve_package_manager(Path::new(&p.path));
+    if let Some(first_tok) = cmd.split_whitespace().next() {
+        let tool = first_tok.to_ascii_lowercase();
+        let tool = tool.trim_end_matches(".cmd").trim_end_matches(".exe");
+        if matches!(tool, "npm" | "pnpm" | "yarn" | "bun") && tool != detected_pm.as_str() {
+            push_log(
+                project_id,
+                LogStream::Sys,
+                &format!(
+                    "Note: this project uses {}, but Run command uses \"{}\". You can sync it in the Settings tab.",
+                    detected_pm.as_str(),
+                    tool
+                ),
+            );
+        }
     }
 
     if p.compose_auto_start == Some(true) {
@@ -731,14 +810,14 @@ pub async fn start_project(project_id: &str) -> ActionResult {
 
     // Fallback: if no URL was detected but the process is alive, assume it is up.
     let id = project_id.to_string();
+    let fallback_port = wanted;
     tokio::spawn(async move {
         tokio::time::sleep(STARTUP_FALLBACK).await;
         if runtime_status(&id) == Some(Status::Starting)
             && is_current(&id, rp.gen)
             && !rp.url_applied.swap(true, Ordering::SeqCst)
         {
-            let port = p.port();
-            apply_running_url(id, port, p, rp).await;
+            apply_running_url(id, fallback_port, p, rp).await;
         }
     });
 
@@ -1013,8 +1092,29 @@ pub fn register() {
             }
             _ => p,
         };
-        let (command, env, warning) = build_run_command(&p);
-        Ok(json!({ "command": command, "env": env, "warning": warning }))
+        let (command, mut env, port_warning) = build_run_command(&p);
+        let node = resolve_node_env(&p).await;
+        let full_cmd = wrap_command(&node.prefix, &command);
+        for (k, v) in &node.env {
+            env.push((k.clone(), v.clone()));
+        }
+        let warnings: Vec<String> = [port_warning, node.warning.clone()].into_iter().flatten().collect();
+        let warning = (!warnings.is_empty()).then(|| warnings.join(" "));
+        Ok(json!({
+            "command": full_cmd,
+            "env": env,
+            "warning": warning,
+            "nodeResolution": node,
+        }))
+    });
+    handle("runner:sendInput", |a: Args| async move {
+        let id = id_arg(&a);
+        let data = a.opt_str(1).unwrap_or_default();
+        let ok = send_input(&id, &data);
+        if ok && !data.trim().is_empty() {
+            push_log(&id, LogStream::Sys, &format!("> {}", data.trim()));
+        }
+        Ok(json!({ "ok": ok }))
     });
     handle("runner:getRuntime", |_a: Args| async move { Ok(runtime_snapshot()) });
     handle("runner:getLogs", |a: Args| async move { Ok(get_logs(&id_arg(&a))) });

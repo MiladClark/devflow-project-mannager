@@ -24,9 +24,14 @@ pub fn list_project_scripts(project_path: &Path, include_hidden: bool) -> Vec<Pr
     let Some(scripts) = pkg.get("scripts").and_then(|s| s.as_object()) else { return Vec::new() };
     let pm = resolve_package_manager(project_path);
     let mut out: Vec<ProjectScript> = scripts
-        .keys()
-        .filter(|name| include_hidden || !is_hidden(name))
-        .map(|name| ProjectScript { name: name.clone(), command: pm_run(pm, name), hidden: Some(is_hidden(name)) })
+        .iter()
+        .filter(|(name, _)| include_hidden || !is_hidden(name))
+        .map(|(name, val)| ProjectScript {
+            name: name.clone(),
+            command: pm_run(pm, name),
+            body: val.as_str().map(str::to_string),
+            hidden: Some(is_hidden(name)),
+        })
         .collect();
     out.sort_by(|a, b| locale_compare(&a.name, &b.name));
     out

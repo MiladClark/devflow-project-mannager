@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   FileCode2,
+  Loader2,
   Lock,
   Plus,
   RefreshCw,
@@ -12,10 +14,12 @@ import {
   Terminal,
   Trash2,
   Undo2,
+  Wand2,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type {
   NodeManager,
+  PackageManager,
   PortCheck,
   PortOwner,
   Project,
@@ -42,6 +46,7 @@ interface Form {
   nodeManager: NodeManager
   localSlug: string
   composeFile: string
+  composeProfile: string
   composeAutoStart: boolean
   pinnedScripts: string[]
 }
@@ -54,9 +59,10 @@ function formFromProject(p: Project): Form {
     env: Object.entries(p.env ?? {}),
     autoStart: !!p.autoStart,
     nodeVersion: p.nodeVersion ?? '',
-    nodeManager: p.nodeManager ?? 'system',
+    nodeManager: p.nodeManager ?? 'auto',
     localSlug: p.localSlug ?? '',
     composeFile: p.composeFile ?? '',
+    composeProfile: p.composeProfile ?? '',
     composeAutoStart: !!p.composeAutoStart,
     pinnedScripts: p.pinnedScripts ?? [],
   }
@@ -66,6 +72,30 @@ const sameForm = (a: Form, b: Form) => JSON.stringify(a) === JSON.stringify(b)
 
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_.-]*$/
 const MAX_PINS = 3
+const ALL_PMS: PackageManager[] = ['npm', 'pnpm', 'yarn', 'bun']
+
+function formatPmScript(pm: PackageManager, script: string): string {
+  return pm === 'yarn' ? `yarn ${script}` : `${pm} run ${script}`
+}
+
+function commandPm(cmd: string): PackageManager | null {
+  const first = cmd.trim().split(/\s+/)[0]?.toLowerCase().replace(/\.(cmd|exe)$/, '')
+  if (first === 'npm' || first === 'pnpm' || first === 'yarn' || first === 'bun') return first
+  return null
+}
+
+function rewritePmCommand(cmd: string, nextPm: PackageManager): string {
+  const trimmed = cmd.trim()
+  const tokens = trimmed.split(/\s+/)
+  const cur = commandPm(trimmed)
+  if (!cur) return trimmed
+  const script = tokens[1] === 'run' || tokens[1] === 'run-script' ? tokens[2] : tokens[1]
+  if (!script || script.startsWith('-')) return trimmed
+  const restIdx = tokens[1] === 'run' || tokens[1] === 'run-script' ? 3 : 2
+  const rest = tokens.slice(restIdx).join(' ')
+  const base = formatPmScript(nextPm, script)
+  return rest ? `${base} ${rest}` : base
+}
 
 /** The patch the backend gets: `undefined` clears a field (the bridge sends it as null). */
 function patchFromForm(f: Form, autoStartAllowed: boolean): Partial<Project> {
@@ -79,9 +109,10 @@ function patchFromForm(f: Form, autoStartAllowed: boolean): Partial<Project> {
     // never ask for a gated feature: the backend would turn it off anyway
     autoStart: f.autoStart && autoStartAllowed,
     nodeVersion: f.nodeVersion.trim() || undefined,
-    nodeManager: f.nodeManager,
+    nodeManager: f.nodeManager === 'auto' ? undefined : f.nodeManager,
     localSlug: f.localSlug.trim() || undefined,
     composeFile: f.composeFile.trim() || undefined,
+    composeProfile: f.composeProfile.trim() || undefined,
     composeAutoStart: f.composeAutoStart,
     pinnedScripts: f.pinnedScripts.length ? f.pinnedScripts.slice(0, MAX_PINS) : undefined,
   }
@@ -129,6 +160,9 @@ export function ProjectSettings({ project }: { project: Project }) {
 
   const [inspection, setInspection] = useState<ProjectInspection | null>(null)
   const [inspecting, setInspecting] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const [installingDeps, setInstallingDeps] = useState(false)
+  const [installingNode, setInstallingNode] = useState<string | null>(null)
   const [preview, setPreview] = useState<RunCommandPreview | null>(null)
   const [portCheck, setPortCheck] = useState<PortCheck | null>(null)
   const [portOwner, setPortOwner] = useState<PortOwner | null>(null)
@@ -187,7 +221,13 @@ export function ProjectSettings({ project }: { project: Project }) {
 
   // ---- the exact command the runner will use, with the unsaved edits applied ---------
   const previewPatch = useMemo(
-    () => JSON.stringify({ runCommand: form.runCommand, preferredPort: form.port ? Number(form.port) : null, nodeVersion: form.nodeVersion.trim() || null, nodeManager: form.nodeManager }),
+    () =>
+      JSON.stringify({
+        runCommand: form.runCommand,
+        preferredPort: form.port ? Number(form.port) : null,
+        nodeVersion: form.nodeVersion.trim() || null,
+        nodeManager: form.nodeManager === 'auto' ? null : form.nodeManager,
+      }),
     [form.runCommand, form.port, form.nodeVersion, form.nodeManager],
   )
   useEffect(() => {
@@ -238,9 +278,10 @@ export function ProjectSettings({ project }: { project: Project }) {
   }, [])
 
   // ---- derived ----------------------------------------------------------------------
-  const pm = inspection?.packageManager ?? project.packageManager ?? 'npm'
+  const detectedPm = (inspection?.packageManager ?? project.packageManager ?? 'npm') as PackageManager
+  const activePm = commandPm(form.runCommand) ?? detectedPm
   const scripts = inspection?.scripts ?? []
-  const scriptCmd = (name: string) => `${pm} run ${name}`
+  const scriptCmd = (name: string) => formatPmScript(detectedPm, name)
   const devScripts = scripts.filter((s) => ['dev', 'start', 'serve', 'preview', 'develop'].includes(s.name))
   const buildScripts = scripts.filter((s) => /^build/.test(s.name))
 
@@ -278,6 +319,37 @@ export function ProjectSettings({ project }: { project: Project }) {
   const previewUrl = httpsPort === 443 ? `https://${previewDomain}/` : `https://${previewDomain}:${httpsPort}/`
 
   const isRunning = status === 'running' || status === 'starting'
+
+  const nodeEnv = inspection?.nodeEnv
+  const nodeResolution = preview?.nodeResolution ?? inspection?.nodeResolution
+  const detectedPort = inspection?.port
+  const detectedNode = inspection?.nodeVersion
+  const recommendedNode = inspection?.recommendedNodeVersion
+
+  // Detect stale/mismatched saved settings vs live project files
+  const driftReasons = useMemo(() => {
+    if (!inspection || !inspection.exists) return []
+    const reasons: string[] = []
+    const runPm = commandPm(form.runCommand)
+    if (runPm && runPm !== inspection.packageManager) {
+      reasons.push(`Run command uses ${runPm}, but project uses ${inspection.packageManager}`)
+    } else if (!form.runCommand.trim() && inspection.detectedRunCommand) {
+      reasons.push(`Run command is empty (detected: ${inspection.detectedRunCommand})`)
+    }
+    const buildPm = commandPm(form.buildCommand)
+    if (buildPm && buildPm !== inspection.packageManager) {
+      reasons.push(`Build command uses ${buildPm}, but project uses ${inspection.packageManager}`)
+    }
+    if (form.nodeVersion.trim() && nodeResolution?.warning) {
+      reasons.push(`Configured Node ${form.nodeVersion.trim()} does not match available/required Node`)
+    } else if (detectedNode && form.nodeVersion.trim() && recommendedNode && form.nodeVersion.trim() !== recommendedNode && form.nodeVersion.trim() !== detectedNode.value) {
+      reasons.push(`Node version is ${form.nodeVersion.trim()}, while project asks for ${detectedNode.value}`)
+    }
+    if (!form.composeFile.trim() && inspection.composeFiles.length > 0) {
+      reasons.push(`Compose file ${inspection.composeFiles[0]} detected`)
+    }
+    return reasons
+  }, [inspection, form.runCommand, form.buildCommand, form.nodeVersion, form.composeFile, nodeResolution, detectedNode, recommendedNode])
 
   // ---- actions ----------------------------------------------------------------------
   async function save() {
@@ -325,14 +397,28 @@ export function ProjectSettings({ project }: { project: Project }) {
     setSlugError('')
   }
 
-  async function reread() {
+  async function reread(syncDefaults = false) {
+    if (syncDefaults) setSyncing(true)
     setInspecting(true)
     try {
-      const updated = await api.projectsRedetect(project.id)
+      const updated = await api.projectsRedetect(project.id, syncDefaults)
       await refreshProjects()
-      await inspect(form.runCommand)
       if (updated) {
-        notify('success', 'Project re-read', `${updated.frameworks.join(', ') || updated.framework} · ${updated.packageManager ?? 'npm'} · output ${updated.outputDir}`)
+        if (syncDefaults) {
+          const fresh = formFromProject(updated)
+          setBaseline(fresh)
+          setForm(fresh)
+          setSavedAt(Date.now())
+          await inspect(fresh.runCommand)
+          notify(
+            'success',
+            'Synced with project files',
+            `${updated.packageManager ?? 'npm'} · ${updated.runCommand || 'no run cmd'}${updated.nodeVersion ? ` · Node ${updated.nodeVersion}` : ''}`,
+          )
+        } else {
+          await inspect(form.runCommand)
+          notify('success', 'Project re-read', `${updated.frameworks.join(', ') || updated.framework} · ${updated.packageManager ?? 'npm'} · output ${updated.outputDir}`)
+        }
       } else {
         notify('error', 'Could not re-read the project', 'The project folder was not found.')
       }
@@ -340,7 +426,51 @@ export function ProjectSettings({ project }: { project: Project }) {
       notify('error', 'Could not re-read the project', e instanceof Error ? e.message : String(e))
     } finally {
       setInspecting(false)
+      setSyncing(false)
     }
+  }
+
+  async function installMissingDeps() {
+    setInstallingDeps(true)
+    try {
+      const res = await api.installDeps(project.id)
+      if (res.ok) {
+        notify('success', 'Dependencies installed', project.name)
+        await inspect(form.runCommand)
+      } else {
+        notify('error', 'Install failed', res.error)
+      }
+    } finally {
+      setInstallingDeps(false)
+    }
+  }
+
+  async function installNodeVersion(ver: string) {
+    setInstallingNode(ver)
+    try {
+      const mgr = form.nodeManager !== 'auto' && form.nodeManager !== 'system' ? form.nodeManager : undefined
+      const res = await api.healthInstallNode(project.id, ver, mgr)
+      if (res.ok) {
+        notify('success', `Installed Node ${ver}`, res.command)
+        await api.projectsNodeEnv(true)
+        await inspect(form.runCommand)
+      } else {
+        notify('error', `Could not install Node ${ver}`, res.error)
+      }
+    } finally {
+      setInstallingNode(null)
+    }
+  }
+
+  function switchPackageManager(nextPm: PackageManager) {
+    set({
+      runCommand: form.runCommand.trim()
+        ? rewritePmCommand(form.runCommand, nextPm)
+        : formatPmScript(nextPm, 'dev'),
+      buildCommand: form.buildCommand.trim()
+        ? rewritePmCommand(form.buildCommand, nextPm)
+        : form.buildCommand,
+    })
   }
 
   async function restart() {
@@ -361,9 +491,6 @@ export function ProjectSettings({ project }: { project: Project }) {
     if (has) set({ pinnedScripts: form.pinnedScripts.filter((s) => s !== name) })
     else if (form.pinnedScripts.length < MAX_PINS) set({ pinnedScripts: [...form.pinnedScripts, name] })
   }
-
-  const detectedPort = inspection?.port
-  const detectedNode = inspection?.nodeVersion
 
   return (
     <div className="flex max-w-3xl flex-col gap-6">
@@ -410,7 +537,24 @@ export function ProjectSettings({ project }: { project: Project }) {
       {/* ---- detected from the project ---- */}
       <section className="rounded-xl border border-edge bg-panel p-4">
         <SectionTitle
-          aside={inspecting ? <span className="text-xs text-slate-500">Reading…</span> : null}
+          aside={
+            <div className="flex items-center gap-2">
+              {inspecting && <span className="text-xs text-slate-500">Reading…</span>}
+              {driftReasons.length > 0 && (
+                <Btn
+                  size="sm"
+                  variant="secondary"
+                  icon={<Wand2 size={12} />}
+                  busy={syncing}
+                  onClick={() => void reread(true)}
+                  disabled={syncing || inspecting}
+                  title="Update Run/Build commands, Node version, and Compose file to match the project files"
+                >
+                  Sync with project
+                </Btn>
+              )}
+            </div>
+          }
         >
           Detected from project files
         </SectionTitle>
@@ -429,6 +573,14 @@ export function ProjectSettings({ project }: { project: Project }) {
             )}
             {!inspection.hasPackageJson && !inspection.packageJsonError && (
               <p className="text-xs text-amber-300">No package.json in this folder — scripts and Node settings can't be detected.</p>
+            )}
+            {driftReasons.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-200/90">
+                <span className="flex items-center gap-1.5">
+                  <Sparkles size={12} className="shrink-0 text-amber-300" />
+                  {driftReasons.join(' · ')}
+                </span>
+              </div>
             )}
             <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
               <div className="flex justify-between gap-3">
@@ -468,14 +620,40 @@ export function ProjectSettings({ project }: { project: Project }) {
                 </dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-slate-500">Build output</dt>
-                <dd className="text-right font-mono text-xs text-slate-200">{inspection.outputDir}</dd>
+                <dt className="text-slate-500">System Node</dt>
+                <dd className="text-right text-slate-200">
+                  {nodeEnv?.systemVersion ? (
+                    <span className="font-mono text-xs text-emerald-400">v{nodeEnv.systemVersion}</span>
+                  ) : (
+                    <span className="text-xs text-amber-300">not detected</span>
+                  )}
+                  {nodeEnv && nodeEnv.availableVersions.length > 1 && (
+                    <span className="ml-1.5 text-xs text-slate-500">({nodeEnv.availableVersions.length} installed)</span>
+                  )}
+                </dd>
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-slate-500">Dependencies</dt>
-                <dd className={`text-right ${inspection.nodeModules ? 'text-emerald-400' : 'text-amber-300'}`}>
-                  {inspection.nodeModules ? 'installed' : 'node_modules missing'}
+                <dd className="flex items-center justify-end gap-2 text-right">
+                  <span className={inspection.nodeModules ? 'text-emerald-400' : 'text-amber-300'}>
+                    {inspection.nodeModules ? 'installed' : 'node_modules missing'}
+                  </span>
+                  {!inspection.nodeModules && (
+                    <button
+                      type="button"
+                      onClick={() => void installMissingDeps()}
+                      disabled={installingDeps}
+                      className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent/10 px-2 py-0.5 text-xs text-accent hover:bg-accent/20 disabled:opacity-40"
+                    >
+                      {installingDeps ? <Loader2 size={10} className="animate-spin" /> : <Download size={10} />}
+                      Install
+                    </button>
+                  )}
                 </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-slate-500">Build output</dt>
+                <dd className="text-right font-mono text-xs text-slate-200">{inspection.outputDir}</dd>
               </div>
             </dl>
             {(inspection.envFiles.length > 0 || inspection.composeFiles.length > 0 || inspection.lockfiles.length > 0) && (
@@ -503,7 +681,30 @@ export function ProjectSettings({ project }: { project: Project }) {
 
       {/* ---- run & build ---- */}
       <section>
-        <SectionTitle>Project Execution</SectionTitle>
+        <SectionTitle
+          aside={
+            <div className="flex items-center gap-1">
+              {ALL_PMS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => switchPackageManager(p)}
+                  title={p === detectedPm ? `Detected from ${inspection?.packageManagerSource ?? 'project files'}` : `Switch commands to ${p}`}
+                  className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                    activePm === p
+                      ? 'border-accent/50 bg-accent/10 text-accent'
+                      : 'border-edge text-slate-500 hover:border-accent/40 hover:text-slate-300'
+                  }`}
+                >
+                  {p}
+                  {p === detectedPm ? ' · auto' : ''}
+                </button>
+              ))}
+            </div>
+          }
+        >
+          Project Execution
+        </SectionTitle>
         <label className="mb-1 block text-xs text-slate-500">Run command</label>
         <input
           value={form.runCommand}
@@ -536,6 +737,14 @@ export function ProjectSettings({ project }: { project: Project }) {
             </button>
           ))}
         </div>
+        {inspection?.detectedRunCommand && form.runCommand.trim() !== inspection.detectedRunCommand && (
+          <DetectedHint
+            label={inspection.detectedRunCommand}
+            source={inspection.packageManagerSource}
+            current={false}
+            onUse={() => set({ runCommand: inspection.detectedRunCommand })}
+          />
+        )}
 
         <label className="mt-4 mb-1 block text-xs text-slate-500">Build command</label>
         <input
@@ -569,11 +778,27 @@ export function ProjectSettings({ project }: { project: Project }) {
             </button>
           ))}
         </div>
+        {inspection?.detectedBuildCommand && form.buildCommand.trim() !== inspection.detectedBuildCommand && (
+          <DetectedHint
+            label={inspection.detectedBuildCommand}
+            source={inspection.packageManagerSource}
+            current={false}
+            onUse={() => set({ buildCommand: inspection.detectedBuildCommand })}
+          />
+        )}
 
         <div className="mt-4 rounded-lg border border-edge bg-bg px-3 py-2.5">
-          <p className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-            <Terminal size={11} /> DevFlow will start it as
-          </p>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <p className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+              <Terminal size={11} /> DevFlow will start it as
+            </p>
+            {nodeResolution?.resolvedVersion && (
+              <span className="font-mono text-[11px] text-slate-400">
+                Node v{nodeResolution.resolvedVersion}
+                {nodeResolution.managerUsed ? ` · ${nodeResolution.managerUsed}` : ''}
+              </span>
+            )}
+          </div>
           {preview ? (
             <>
               <p className="font-mono text-xs break-all text-slate-200 select-text">
@@ -586,8 +811,8 @@ export function ProjectSettings({ project }: { project: Project }) {
                 {preview.command}
               </p>
               {preview.warning && (
-                <p className="mt-1 flex items-center gap-1.5 text-xs text-amber-300">
-                  <AlertTriangle size={12} /> {preview.warning}
+                <p className="mt-1.5 flex items-start gap-1.5 text-xs text-amber-300">
+                  <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {preview.warning}
                 </p>
               )}
             </>
@@ -683,44 +908,109 @@ export function ProjectSettings({ project }: { project: Project }) {
 
       {/* ---- node ---- */}
       <section>
-        <SectionTitle>Node.js</SectionTitle>
+        <SectionTitle
+          aside={
+            nodeEnv?.systemVersion ? (
+              <span className="font-mono text-xs text-slate-500">System: v{nodeEnv.systemVersion}</span>
+            ) : null
+          }
+        >
+          Node.js
+        </SectionTitle>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs text-slate-500">Node version</label>
             <input
               value={form.nodeVersion}
               onChange={(e) => set({ nodeVersion: e.target.value })}
-              placeholder={detectedNode?.value ?? 'system default'}
+              placeholder={recommendedNode ? `Auto (v${recommendedNode})` : detectedNode?.value ? `Auto (${detectedNode.value})` : 'Auto (system default)'}
+              list={`node-versions-${project.id}`}
               className={inputCls}
             />
+            <datalist id={`node-versions-${project.id}`}>
+              {(nodeEnv?.availableVersions ?? []).map((v) => (
+                <option key={v} value={v} />
+              ))}
+            </datalist>
           </div>
           <div>
             <label className="mb-1 block text-xs text-slate-500">Version manager</label>
             <select value={form.nodeManager} onChange={(e) => set({ nodeManager: e.target.value as NodeManager })} className={inputCls}>
-              <option value="system">Automatic</option>
-              <option value="fnm">fnm</option>
-              <option value="nvm">nvm</option>
-              <option value="volta">volta</option>
+              <option value="auto">Automatic (match installed Node)</option>
+              <option value="system">System Node only{nodeEnv?.systemVersion ? ` (v${nodeEnv.systemVersion})` : ''}</option>
+              <option value="fnm">fnm{nodeEnv && !nodeEnv.managers.fnm ? ' (not installed)' : ''}</option>
+              <option value="nvm">nvm{nodeEnv && !nodeEnv.managers.nvm ? ' (not installed)' : ''}</option>
+              <option value="volta">volta{nodeEnv && !nodeEnv.managers.volta ? ' (not installed)' : ''}</option>
             </select>
           </div>
         </div>
+        {nodeEnv && nodeEnv.availableVersions.length > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-slate-500">Installed:</span>
+            <button
+              type="button"
+              onClick={() => set({ nodeVersion: '' })}
+              className={`rounded-md border px-2 py-0.5 font-mono ${
+                !form.nodeVersion.trim() ? 'border-accent/50 bg-accent/10 text-accent' : 'border-edge text-slate-400 hover:border-accent/40'
+              }`}
+            >
+              Auto
+            </button>
+            {nodeEnv.availableVersions.map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => set({ nodeVersion: v })}
+                className={`rounded-md border px-2 py-0.5 font-mono ${
+                  form.nodeVersion.trim() === v ? 'border-accent/50 bg-accent/10 text-accent' : 'border-edge text-slate-400 hover:border-accent/40'
+                }`}
+              >
+                v{v}
+                {v === recommendedNode ? ' ✓' : ''}
+              </button>
+            ))}
+          </div>
+        )}
         {detectedNode && (
           <DetectedHint
-            label={detectedNode.value}
+            label={recommendedNode ? `${recommendedNode} (matches ${detectedNode.value})` : detectedNode.value}
             source={detectedNode.source}
-            current={form.nodeVersion.trim() === detectedNode.value}
-            onUse={() => set({ nodeVersion: detectedNode.value })}
+            current={
+              !form.nodeVersion.trim() ||
+              form.nodeVersion.trim() === detectedNode.value ||
+              (!!recommendedNode && form.nodeVersion.trim() === recommendedNode)
+            }
+            onUse={() => set({ nodeVersion: recommendedNode ?? detectedNode.value })}
           />
         )}
-        {form.nodeManager === 'system' && (
-          <p className="mt-1.5 text-xs text-slate-500">
-            Automatic: switches with your preferred manager from Settings, else any installed fnm, nvm or volta. With none installed, the system Node is used and only checked
-            against this version.
-          </p>
-        )}
-        {form.nodeManager !== 'system' && (
-          <p className="mt-1.5 text-xs text-slate-500">Used only if {form.nodeManager} is installed; otherwise DevFlow falls back to Automatic.</p>
-        )}
+        {nodeResolution?.missingVersion &&
+          nodeEnv &&
+          (nodeEnv.managers.fnm || nodeEnv.managers.nvm || nodeEnv.managers.volta) && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-200">
+              <AlertTriangle size={12} className="shrink-0 text-amber-300" />
+              <span>Node {nodeResolution.missingVersion} is not installed yet.</span>
+              <button
+                type="button"
+                disabled={!!installingNode}
+                onClick={() => void installNodeVersion(nodeResolution.missingVersion!)}
+                className="ml-auto inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent/10 px-2.5 py-1 font-medium text-accent hover:bg-accent/20 disabled:opacity-40"
+              >
+                {installingNode === nodeResolution.missingVersion ? (
+                  <Loader2 size={11} className="animate-spin" />
+                ) : (
+                  <Download size={11} />
+                )}
+                Install Node {nodeResolution.missingVersion}
+              </button>
+            </div>
+          )}
+        <p className="mt-1.5 text-xs text-slate-500">
+          {form.nodeManager === 'auto'
+            ? 'Automatic: leaves empty to auto-match your project requirement against installed system, fnm, nvm or volta Node versions without failing on missing versions.'
+            : form.nodeManager === 'system'
+              ? 'System Node only: always runs with the Node binary on your PATH without wrapping in fnm, nvm or volta.'
+              : `Uses ${form.nodeManager} if a matching version is installed; otherwise safely falls back to a compatible installed Node.`}
+        </p>
       </section>
 
       {/* ---- local https ---- */}
@@ -762,19 +1052,32 @@ export function ProjectSettings({ project }: { project: Project }) {
       {/* ---- compose ---- */}
       <section>
         <SectionTitle>Docker Compose</SectionTitle>
-        <label className="mb-1 block text-xs text-slate-500">Compose file (relative path)</label>
-        <input
-          value={form.composeFile}
-          onChange={(e) => set({ composeFile: e.target.value })}
-          placeholder={inspection?.composeFiles[0] ?? 'docker-compose.yml'}
-          list={`compose-files-${project.id}`}
-          className={`${inputCls} mb-1.5`}
-        />
-        <datalist id={`compose-files-${project.id}`}>
-          {inspection?.composeFiles.map((f) => <option key={f} value={f} />)}
-        </datalist>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs text-slate-500">Compose file (relative path)</label>
+            <input
+              value={form.composeFile}
+              onChange={(e) => set({ composeFile: e.target.value })}
+              placeholder={inspection?.composeFiles[0] ?? 'docker-compose.yml'}
+              list={`compose-files-${project.id}`}
+              className={inputCls}
+            />
+            <datalist id={`compose-files-${project.id}`}>
+              {inspection?.composeFiles.map((f) => <option key={f} value={f} />)}
+            </datalist>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-500">Profile (optional)</label>
+            <input
+              value={form.composeProfile}
+              onChange={(e) => set({ composeProfile: e.target.value })}
+              placeholder="e.g. dev"
+              className={inputCls}
+            />
+          </div>
+        </div>
         {inspection && (
-          <p className="mb-3 text-xs text-slate-500">
+          <p className="mt-1.5 mb-3 text-xs text-slate-500">
             {inspection.composeFiles.length
               ? <>Found in the project: {inspection.composeFiles.map((f, i) => (
                   <button key={f} onClick={() => set({ composeFile: f })} className="font-mono text-accent hover:underline">

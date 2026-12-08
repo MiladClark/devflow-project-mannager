@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Play,
@@ -13,6 +13,7 @@ import {
   Download,
   Wrench,
   Loader2,
+  Activity,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { AreaChart, Area, ResponsiveContainer, YAxis, Tooltip } from 'recharts'
@@ -35,7 +36,7 @@ import { ComposePanel } from '../components/ComposePanel'
 import { OpenInEditorButton } from '../components/OpenInEditorButton'
 import { EligibilityDialog } from '../components/build/EligibilityDialog'
 import { chartTooltipProps } from '../lib/chart'
-import type { PortOwner, StartResult, RunActionResult, BuildIssue } from '../shared/types'
+import type { PortOwner, StartResult, RunActionResult, BuildIssue, DevProcess } from '../shared/types'
 
 type Tab = 'logs' | 'monitor' | 'terminal' | 'git' | 'env' | 'health' | 'scripts' | 'stack' | 'settings'
 const TAB_LABELS: Record<Tab, string> = {
@@ -48,6 +49,16 @@ const TAB_LABELS: Record<Tab, string> = {
   scripts: 'Scripts',
   stack: 'Stack',
   settings: 'Settings',
+}
+
+function formatDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000))
+  const h = Math.floor(totalSec / 3600)
+  const m = Math.floor((totalSec % 3600) / 60)
+  const s = totalSec % 60
+  if (h > 0) return `${h}h ${m}m ${s}s`
+  if (m > 0) return `${m}m ${s}s`
+  return `${s}s`
 }
 
 export function ProjectDetail() {
@@ -76,6 +87,9 @@ export function ProjectDetail() {
   const [portConflict, setPortConflict] = useState<PortOwner | null>(null)
   const [buildIssue, setBuildIssue] = useState<BuildIssue | null>(null)
   const [installing, setInstalling] = useState(false)
+  const [pendingTermCmd, setPendingTermCmd] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+  const [projectProcs, setProjectProcs] = useState<DevProcess[]>([])
   const { openBuild, checkingId, dialog, closeDialog } = useBuildNavigation()
 
   const project = projects.find((p) => p.id === id)
@@ -88,6 +102,54 @@ export function ProjectDetail() {
     if (id) loadLogs(id)
     if (id) api.composeDetect(id).then((f) => setHasCompose(!!f))
   }, [id, loadLogs])
+
+  // Live uptime ticker while viewing the Monitor tab for a running project
+  useEffect(() => {
+    if (tab !== 'monitor' || !busy || !rt.startedAt) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [tab, busy, rt.startedAt])
+
+  // Live process tree polling for the Monitor tab
+  useEffect(() => {
+    if (tab !== 'monitor' || !busy || !id) {
+      setProjectProcs([])
+      return
+    }
+    let alive = true
+    const poll = () => {
+      void api
+        .getDevProcesses()
+        .then((snap) => {
+          if (!alive) return
+          const mine = snap.processes
+            .filter((p) => p.managedProjectId === id)
+            .sort((a, b) => b.mem - a.mem || b.cpu - a.cpu)
+          setProjectProcs(mine)
+        })
+        .catch(() => {
+          /* ignore transient poll error */
+        })
+    }
+    poll()
+    const timer = setInterval(poll, 3000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [tab, busy, id])
+
+  const monitorSummary = useMemo(() => {
+    if (history.length === 0) return { peakMem: 0, avgCpu: 0 }
+    let peakMem = 0
+    let cpuSum = 0
+    for (const h of history) {
+      if (h.mem > peakMem) peakMem = h.mem
+      cpuSum += h.cpu
+    }
+    return { peakMem, avgCpu: cpuSum / history.length }
+  }, [history])
 
   if (!project) {
     return (
@@ -176,7 +238,6 @@ export function ProjectDetail() {
           <>
             <button
               onClick={() => act(() => api.startProject(id))}
-              disabled={!project.runCommand}
               className="flex items-center gap-2 rounded-lg bg-emerald-500/15 px-4 py-2 text-sm font-semibold text-emerald-400 hover:bg-emerald-500/25 disabled:opacity-40"
             >
               <Play size={15} /> Start
@@ -263,10 +324,30 @@ export function ProjectDetail() {
       </div>
 
       {tab === 'logs' && (
-        <LogViewer lines={logs[id] ?? []} onClear={() => api.clearLogs(id).then(() => loadLogs(id))} height="h-[28rem]" />
+        <LogViewer
+          lines={logs[id] ?? []}
+          onClear={() => api.clearLogs(id).then(() => loadLogs(id))}
+          onInput={
+            busy
+              ? (data) => {
+                  const normalized = data.endsWith('\r') ? `${data.slice(0, -1)}\n` : data
+                  void api.runnerSendInput(id, normalized)
+                }
+              : undefined
+          }
+          inputPlaceholder="Send input to running process (e.g. y)..."
+          height="h-[28rem]"
+        />
       )}
 
-      {tab === 'terminal' && <TerminalTabs projectId={id} cwd={project.path} />}
+      {tab === 'terminal' && (
+        <TerminalTabs
+          projectId={id}
+          cwd={project.path}
+          pendingCommand={pendingTermCmd}
+          onCommandConsumed={() => setPendingTermCmd(null)}
+        />
+      )}
 
       {tab === 'git' && <GitPanel projectId={id} />}
 
@@ -274,53 +355,127 @@ export function ProjectDetail() {
 
       {tab === 'health' && <HealthPanel projectId={id} />}
 
-      {tab === 'scripts' && <ScriptRunner project={project} />}
+      {tab === 'scripts' && (
+        <ScriptRunner
+          project={project}
+          onRunInTerminal={(cmd) => {
+            setPendingTermCmd(cmd)
+            setTab('terminal')
+          }}
+          onOpenLogs={() => setTab('logs')}
+        />
+      )}
 
       {tab === 'stack' && hasCompose && <ComposePanel projectId={id} />}
 
       {tab === 'monitor' && (
-        <div className="grid grid-cols-2 gap-4">
-          <div className="rounded-xl border border-edge bg-panel p-4">
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-slate-400">CPU Usage</span>
-              <span className="font-semibold text-white">{stats ? `${stats.cpu.toFixed(1)}%` : '--'}</span>
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-xl border border-edge bg-panel px-4 py-3">
+              <p className="text-[11px] text-slate-500">Process</p>
+              <p className="mt-0.5 font-mono text-sm font-semibold text-white">
+                {busy && rt.pid ? `PID ${rt.pid}` : rt.status}
+              </p>
             </div>
-            <div className="mt-2 h-40">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={history}>
-                  <YAxis hide domain={[0, 100]} />
-                  <Tooltip
-                    {...chartTooltipProps}
-                    labelFormatter={() => ''}
-                    formatter={(v) => [`${Number(v).toFixed(1)}%`, 'CPU']}
-                  />
-                  <Area type="monotone" dataKey="cpu" stroke="var(--color-accent)" fill="var(--color-accent)" fillOpacity={0.13} strokeWidth={2} isAnimationActive={false} />
-                </AreaChart>
-              </ResponsiveContainer>
+            <div className="rounded-xl border border-edge bg-panel px-4 py-3">
+              <p className="text-[11px] text-slate-500">Port / URL</p>
+              {rt.url ? (
+                <button
+                  onClick={() => api.openExternal(rt.url!)}
+                  className="mt-0.5 flex max-w-full items-center gap-1 truncate font-mono text-sm font-semibold text-accent hover:underline"
+                >
+                  <span className="truncate">{rt.port ? `:${rt.port}` : rt.url}</span>
+                  <ExternalLink size={12} className="shrink-0" />
+                </button>
+              ) : (
+                <p className="mt-0.5 font-mono text-sm font-semibold text-white">
+                  {rt.port ? `:${rt.port}` : project.preferredPort ? `:${project.preferredPort}` : '--'}
+                </p>
+              )}
             </div>
-          </div>
-          <div className="rounded-xl border border-edge bg-panel p-4">
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-slate-400">Memory Usage</span>
-              <span className="font-semibold text-white">{stats ? formatBytes(stats.mem) : '--'}</span>
+            <div className="rounded-xl border border-edge bg-panel px-4 py-3">
+              <p className="text-[11px] text-slate-500">Uptime</p>
+              <p className="mt-0.5 font-mono text-sm font-semibold text-white">
+                {busy && rt.startedAt ? formatDuration(now - rt.startedAt) : '--'}
+              </p>
             </div>
-            <div className="mt-2 h-40">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={history}>
-                  <YAxis hide />
-                  <Tooltip
-                    {...chartTooltipProps}
-                    labelFormatter={() => ''}
-                    formatter={(v) => [formatBytes(Number(v)), 'Memory']}
-                  />
-                  <Area type="monotone" dataKey="mem" stroke="var(--color-emerald-400)" fill="var(--color-emerald-400)" fillOpacity={0.13} strokeWidth={2} isAnimationActive={false} />
-                </AreaChart>
-              </ResponsiveContainer>
+            <div className="rounded-xl border border-edge bg-panel px-4 py-3">
+              <p className="text-[11px] text-slate-500">Peak Memory · Avg CPU</p>
+              <p className="mt-0.5 font-mono text-sm font-semibold text-white">
+                {history.length > 0 ? `${formatBytes(monitorSummary.peakMem)} · ${monitorSummary.avgCpu.toFixed(1)}%` : '--'}
+              </p>
             </div>
           </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="rounded-xl border border-edge bg-panel p-4">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-slate-400">CPU Usage</span>
+                <span className="font-semibold text-white">{stats ? `${stats.cpu.toFixed(1)}%` : '--'}</span>
+              </div>
+              <div className="mt-2 h-40">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={history}>
+                    <YAxis hide domain={[0, 100]} />
+                    <Tooltip
+                      {...chartTooltipProps}
+                      labelFormatter={() => ''}
+                      formatter={(v) => [`${Number(v).toFixed(1)}%`, 'CPU']}
+                    />
+                    <Area type="monotone" dataKey="cpu" stroke="var(--color-accent)" fill="var(--color-accent)" fillOpacity={0.13} strokeWidth={2} isAnimationActive={false} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+            <div className="rounded-xl border border-edge bg-panel p-4">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-slate-400">Memory Usage</span>
+                <span className="font-semibold text-white">{stats ? formatBytes(stats.mem) : '--'}</span>
+              </div>
+              <div className="mt-2 h-40">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={history}>
+                    <YAxis hide />
+                    <Tooltip
+                      {...chartTooltipProps}
+                      labelFormatter={() => ''}
+                      formatter={(v) => [formatBytes(Number(v)), 'Memory']}
+                    />
+                    <Area type="monotone" dataKey="mem" stroke="var(--color-emerald-400)" fill="var(--color-emerald-400)" fillOpacity={0.13} strokeWidth={2} isAnimationActive={false} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+
+          {busy && projectProcs.length > 0 && (
+            <div className="rounded-xl border border-edge bg-panel p-4">
+              <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
+                <span className="flex items-center gap-1.5 font-medium text-slate-300">
+                  <Activity size={13} className="text-accent" />
+                  Process Tree ({projectProcs.length})
+                </span>
+                <span className="text-slate-500">Live · refreshes every 3s</span>
+              </div>
+              <div className="divide-y divide-edge/60 text-xs">
+                {projectProcs.map((p) => (
+                  <div key={p.pid} className="grid grid-cols-[5.5rem_9rem_4.5rem_5.5rem_1fr] items-center gap-3 py-1.5">
+                    <span className="font-mono text-slate-400">PID {p.pid}</span>
+                    <span className="truncate font-medium text-slate-200">{p.name}</span>
+                    <span className="text-right font-mono text-slate-300">{p.cpu.toFixed(1)}%</span>
+                    <span className="text-right font-mono text-slate-300">{formatBytes(p.mem)}</span>
+                    <span className="truncate font-mono text-[11px] text-slate-500" title={p.commandLine}>
+                      {p.commandLine || '—'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {!busy && (
-            <p className="col-span-2 text-center text-sm text-slate-500">
-              Start the project to see live CPU and memory usage of its process tree.
+            <p className="text-center text-sm text-slate-500">
+              Start the project to see live CPU, memory, and process tree metrics.
             </p>
           )}
         </div>

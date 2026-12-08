@@ -100,16 +100,31 @@ async fn run_docker(args: &[String], cwd: &str) -> DockerOut {
 pub fn parse_compose_ps(stdout: &str) -> Vec<ComposeService> {
     fn service(row: &Value) -> Option<ComposeService> {
         let row = row.as_object()?;
-        let ports = row
-            .get("Publishers")
-            .and_then(Value::as_array)
-            .map(|pubs| {
-                pubs.iter()
-                    .filter_map(|p| p.get("URL").and_then(Value::as_str).filter(|s| !s.is_empty()))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .unwrap_or_default();
+        let mut seen = Vec::<String>::new();
+        if let Some(pubs) = row.get("Publishers").and_then(Value::as_array) {
+            for p in pubs {
+                let published = p.get("PublishedPort").and_then(Value::as_u64).unwrap_or(0);
+                let target = p.get("TargetPort").and_then(Value::as_u64).unwrap_or(0);
+                let proto = p.get("Protocol").and_then(Value::as_str).unwrap_or("tcp");
+                let label = if published > 0 && target > 0 {
+                    format!("{published}->{target}/{proto}")
+                } else if published > 0 {
+                    format!("{published}/{proto}")
+                } else if target > 0 {
+                    format!("{target}/{proto}")
+                } else {
+                    continue;
+                };
+                if !seen.contains(&label) {
+                    seen.push(label);
+                }
+            }
+        }
+        let ports = if !seen.is_empty() {
+            seen.join(", ")
+        } else {
+            row.get("Ports").and_then(Value::as_str).unwrap_or("").trim().to_string()
+        };
         let text = |k: &str| row.get(k).and_then(Value::as_str).unwrap_or("?").to_string();
         Some(ComposeService { name: text("Service"), state: text("State"), ports })
     }
@@ -172,7 +187,35 @@ pub async fn compose_down(project_id: &str) -> ComposeResult {
     let res = run_docker(&args, &cfg.project_path).await;
     if !res.ok {
         let err = js_trim(&res.stderr);
-        return ComposeResult::fail(if err.is_empty() { "docker compose down failed".to_string() } else { err.to_string() });
+        let err = if err.is_empty() { "docker compose down failed".to_string() } else { err.to_string() };
+        log(&err, LogStream::Err);
+        return ComposeResult::fail(err);
+    }
+    ComposeResult { ok: true, error: None }
+}
+
+pub async fn compose_restart(project_id: &str, service: Option<&str>) -> ComposeResult {
+    let Some(cfg) = compose_config(project_id) else { return ComposeResult::fail("No compose file found.") };
+    let svc = service.filter(|s| !s.trim().is_empty());
+    match svc {
+        Some(s) => log(&format!("$ docker compose -f {} restart {s}", cfg.file), LogStream::Sys),
+        None => log(&format!("$ docker compose -f {} restart", cfg.file), LogStream::Sys),
+    }
+    let mut args = compose_args(&cfg.file, cfg.profile.as_deref());
+    args.push("restart".into());
+    if let Some(s) = svc {
+        args.push(s.to_string());
+    }
+    let res = run_docker(&args, &cfg.project_path).await;
+    if !res.ok {
+        let err = js_trim(&res.stderr);
+        let err = if err.is_empty() { "docker compose restart failed".to_string() } else { err.to_string() };
+        log(&err, LogStream::Err);
+        return ComposeResult::fail(err);
+    }
+    let out = js_trim(&res.stdout);
+    if !out.is_empty() {
+        log(out, LogStream::Out);
     }
     ComposeResult { ok: true, error: None }
 }
@@ -238,6 +281,10 @@ pub fn register() {
     handle("compose:ps", |a: Args| async move { Ok(compose_ps(&a.opt_str(0).unwrap_or_default()).await) });
     handle("compose:up", |a: Args| async move { Ok(compose_up(&a.opt_str(0).unwrap_or_default()).await) });
     handle("compose:down", |a: Args| async move { Ok(compose_down(&a.opt_str(0).unwrap_or_default()).await) });
+    handle("compose:restart", |a: Args| async move {
+        let service = a.opt_str(1);
+        Ok(compose_restart(&a.opt_str(0).unwrap_or_default(), service.as_deref()).await)
+    });
     handle("compose:logs", |a: Args| async move {
         let service = a.opt_str(1);
         Ok(compose_logs(&a.opt_str(0).unwrap_or_default(), service.as_deref()).await)
@@ -263,7 +310,7 @@ mod tests {
         assert_eq!(
             s,
             vec![
-                ComposeService { name: "db".into(), state: "running".into(), ports: "0.0.0.0, ::".into() },
+                ComposeService { name: "db".into(), state: "running".into(), ports: "5432->5432/tcp".into() },
                 ComposeService { name: "cache".into(), state: "exited".into(), ports: String::new() },
             ]
         );
@@ -273,7 +320,7 @@ mod tests {
     fn parses_array_ps_output_and_missing_fields() {
         let out = r#"[{"Service":"web","State":"running","Publishers":[{"URL":"","PublishedPort":0},{"URL":"127.0.0.1","PublishedPort":8080}]},{"Name":"x"}]"#;
         let s = parse_compose_ps(out);
-        assert_eq!(s[0], ComposeService { name: "web".into(), state: "running".into(), ports: "127.0.0.1".into() });
+        assert_eq!(s[0], ComposeService { name: "web".into(), state: "running".into(), ports: "8080/tcp".into() });
         assert_eq!(s[1], ComposeService { name: "?".into(), state: "?".into(), ports: String::new() });
         assert!(parse_compose_ps("").is_empty());
     }

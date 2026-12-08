@@ -1,27 +1,42 @@
-//! Dependency health scans (port of `electron/lib/health.ts` +
-//! `electron/ipc/health.ts`).
+//! Dependency health scans & automated remediation (port of `electron/lib/health.ts` +
+//! `electron/ipc/health.ts`, extended with package updates, audit fixes, and Node install).
 //!
-//! Channels: `health:scan|get|summaries`. Events: `health:status (projectId, phase)`,
-//! `health:result (projectId, HealthReport)`, `health:summaries (Record<id, HealthSummary>)`.
+//! Channels: `health:scan|get|summaries|updatePackages|auditFix|installNode`.
+//! Events: `health:status (projectId, phase)`, `health:result (projectId, HealthReport)`,
+//! `health:summaries (Record<id, HealthSummary>)`, `health:actionLog (projectId, LogLine)`,
+//! `health:actionState (projectId, HealthActionState)`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::process::Stdio;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use devflow_core::{emit, handle, license, proc, store, Args, Value};
-use devflow_sys::node_version::semver;
-use devflow_sys::pkgmanager::resolve_package_manager;
-use devflow_sys::pm_adapter::{audit_command, outdated_command, PackageManagerCommand};
-use devflow_sys::PackageManager;
+use devflow_core::types::ActivityLevel;
+use devflow_core::{activity, emit, handle, license, proc, store, Args, Value};
+use devflow_sys::node_version::{
+    detect_node_environment_fresh, detect_project_node_requirement, invalidate_node_env_cache, node_install_command,
+    resolve_node_env_with, semver, version_satisfies, wrap_command,
+};
+use devflow_sys::pkgmanager::{command_exists, resolve_package_manager};
+use devflow_sys::pm_adapter::{
+    audit_command, audit_fix_command, outdated_command, render_command, update_all_command, update_packages_command,
+    PackageManagerCommand,
+};
+use devflow_sys::{LogLine, LogStream, NodeManager, PackageManager};
 use parking_lot::Mutex;
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Map;
+use tokio::io::{AsyncRead, AsyncReadExt};
 
-use crate::util::{js_number, js_string, js_trim, parse_int_prefix, run_tracked, spawn_path, RunOutput};
+use crate::util::{
+    js_number, js_string, js_trim, parse_int_prefix, run_tracked, spawn_path, strip_ansi, track_aux, LineSplitter,
+    RunOutput,
+};
 
 const SCAN_TIMEOUT: Duration = Duration::from_millis(120_000);
+const ACTION_TIMEOUT: Duration = Duration::from_millis(300_000);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(10_000);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -32,6 +47,10 @@ pub struct OutdatedDep {
     pub current: Option<String>,
     pub wanted: String,
     pub latest: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dep_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -49,9 +68,29 @@ pub struct AuditCounts {
 pub struct EnginesCheck {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     pub installed: String,
     /// `boolean | null`
     pub satisfied: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available_versions: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manager_available: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthChecks {
+    pub score: u8,
+    pub node_modules_installed: bool,
+    pub lockfile_present: bool,
+    pub pm_available: bool,
+    pub env_example_missing_env: bool,
+    pub total_deps: usize,
+    pub dev_deps: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -69,6 +108,8 @@ pub struct HealthReport {
     pub audit_error: Option<String>,
     pub engines: EnginesCheck,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub checks: Option<HealthChecks>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
@@ -80,6 +121,8 @@ pub struct HealthSummary {
     pub vuln_high_plus: u64,
     pub vuln_total: u64,
     pub engines_ok: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -99,6 +142,60 @@ pub struct QueueResult {
     pub position: usize,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthActionResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
+impl HealthActionResult {
+    fn success(cmd: impl Into<String>) -> Self {
+        Self { ok: true, error: None, command: Some(cmd.into()) }
+    }
+    fn fail(err: impl Into<String>) -> Self {
+        Self { ok: false, error: Some(err.into()), command: None }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthActionState {
+    pub running: bool,
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdatePkgSpec {
+    pub name: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub dev: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdatePackagesOpts {
+    /// `"wanted"` | `"latest"` | `"selected-wanted"` | `"selected-latest"`
+    #[serde(default = "default_update_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub packages: Vec<UpdatePkgSpec>,
+}
+
+fn default_update_mode() -> String {
+    "wanted".into()
+}
+
 #[derive(Default)]
 struct Queue {
     items: VecDeque<String>,
@@ -107,7 +204,7 @@ struct Queue {
 
 static REPORTS: LazyLock<Mutex<HashMap<String, HealthReport>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static QUEUE: LazyLock<Mutex<Queue>> = LazyLock::new(|| Mutex::new(Queue::default()));
-static INSTALLED_NODE: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
+static ACTIVE_ACTIONS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 // ---------------------------------------------------------------------------
 // parsing
@@ -143,6 +240,8 @@ fn dep_from_row(name: String, row: Option<&Map<String, Value>>) -> OutdatedDep {
         current: get("current").map(js_string),
         wanted: get("wanted").or_else(|| get("current")).map(js_string).unwrap_or_else(|| "?".into()),
         latest: get("latest").or_else(|| get("wanted")).map(js_string).unwrap_or_else(|| "?".into()),
+        dep_type: None,
+        update_type: None,
     }
 }
 
@@ -217,6 +316,8 @@ pub fn parse_outdated_output(text: &str) -> Vec<OutdatedDep> {
                     current: Some(js_string(&row[1])),
                     wanted: js_string(&row[2]),
                     latest: js_string(&row[3]),
+                    dep_type: None,
+                    update_type: None,
                 })
             })
             .collect();
@@ -243,6 +344,8 @@ pub fn parse_outdated_output(text: &str) -> Vec<OutdatedDep> {
                     current: Some(cells[1].clone()),
                     wanted: cells[2].clone(),
                     latest: cells[3].clone(),
+                    dep_type: None,
+                    update_type: None,
                 });
             }
             let parts: Vec<&str> = js_trim(line).split_whitespace().collect();
@@ -257,6 +360,8 @@ pub fn parse_outdated_output(text: &str) -> Vec<OutdatedDep> {
                 current: Some(parts[1].to_string()),
                 wanted: parts[2].to_string(),
                 latest: parts[3].to_string(),
+                dep_type: None,
+                update_type: None,
             })
         })
         .collect()
@@ -434,31 +539,81 @@ fn summarize(r: &HealthReport) -> HealthSummary {
         vuln_high_plus: r.audit.map_or(0, |a| a.high + a.critical),
         vuln_total: r.audit.map_or(0, |a| a.total),
         engines_ok: r.engines.satisfied,
+        score: r.checks.as_ref().map(|c| c.score),
     }
-}
-
-/// `node --version` without the leading `v` (cached once found). The TS
-/// fell back to Electron's bundled Node version; there is none here.
-async fn installed_node() -> String {
-    if let Some(v) = INSTALLED_NODE.lock().clone() {
-        return v;
-    }
-    let cwd = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
-    let res = run("node", &["--version"], &cwd, PROBE_TIMEOUT).await;
-    let v = js_trim(&res.stdout);
-    let v = v.strip_prefix('v').unwrap_or(v).to_string();
-    if v.is_empty() {
-        return "unknown".into();
-    }
-    *INSTALLED_NODE.lock() = Some(v.clone());
-    v
 }
 
 /// `semver.satisfies(semver.coerce(installed), required)`; `None` when the
 /// installed version cannot be coerced.
+#[allow(dead_code)]
 pub fn engines_satisfied(installed: &str, required: &str) -> Option<bool> {
     let v = semver::coerce(installed)?;
     Some(semver::satisfies(&format!("{}.{}.{}", v.major, v.minor, v.patch), required))
+}
+
+/// Classify a version bump (`"major"` | `"minor"` | `"patch"`).
+pub fn classify_update(current: Option<&str>, latest: &str) -> Option<String> {
+    let cur = semver::coerce(current?)?;
+    let lat = semver::coerce(latest)?;
+    if lat.major > cur.major {
+        Some("major".into())
+    } else if lat.minor > cur.minor {
+        Some("minor".into())
+    } else if lat.patch > cur.patch {
+        Some("patch".into())
+    } else {
+        None
+    }
+}
+
+/// Compute a 0–100 health score from structural checks, audit findings, engines, and outdated deps.
+pub fn compute_health_score(report: &HealthReport, checks: &HealthChecks) -> u8 {
+    let mut score: i32 = 100;
+    if !checks.node_modules_installed {
+        score -= 25;
+    }
+    if !checks.pm_available {
+        score -= 25;
+    }
+    if !checks.lockfile_present {
+        score -= 10;
+    }
+    if report.engines.satisfied == Some(false) {
+        score -= 15;
+    }
+    if let Some(a) = &report.audit {
+        score -= (a.critical as i32 * 25).min(50);
+        score -= (a.high as i32 * 12).min(36);
+        score -= (a.moderate as i32 * 4).min(16);
+        score -= (a.low as i32).min(5);
+    }
+    let majors = report.outdated.iter().filter(|d| d.update_type.as_deref() == Some("major")).count() as i32;
+    let others = report.outdated.len() as i32 - majors;
+    score -= (majors * 3).min(18);
+    score -= others.min(10);
+    score.clamp(0, 100) as u8
+}
+
+fn enrich_outdated(outdated: &mut [OutdatedDep], pkg: Option<&Value>) {
+    let deps = pkg.and_then(|p| p.get("dependencies")).and_then(Value::as_object);
+    let dev_deps = pkg.and_then(|p| p.get("devDependencies")).and_then(Value::as_object);
+    let opt_deps = pkg.and_then(|p| p.get("optionalDependencies")).and_then(Value::as_object);
+    for d in outdated.iter_mut() {
+        if d.dep_type.is_none() {
+            d.dep_type = if deps.is_some_and(|m| m.contains_key(&d.name)) {
+                Some("dependencies".into())
+            } else if dev_deps.is_some_and(|m| m.contains_key(&d.name)) {
+                Some("devDependencies".into())
+            } else if opt_deps.is_some_and(|m| m.contains_key(&d.name)) {
+                Some("optionalDependencies".into())
+            } else {
+                None
+            };
+        }
+        if d.update_type.is_none() {
+            d.update_type = classify_update(d.current.as_deref(), &d.latest);
+        }
+    }
 }
 
 async fn scan(project_id: &str) {
@@ -467,6 +622,12 @@ async fn scan(project_id: &str) {
 
     let package_manager = resolve_package_manager(&path);
     let yarn = if package_manager == PackageManager::Yarn { yarn_major(&path).await } else { None };
+    let node_env = detect_node_environment_fresh().await;
+    let installed_ver = node_env.system_version.clone().unwrap_or_else(|| "unknown".into());
+    let manager_available = [NodeManager::Fnm, NodeManager::Nvm, NodeManager::Volta]
+        .into_iter()
+        .find(|m| node_env.managers.has(*m))
+        .map(|m| m.as_str().to_string());
 
     let mut report = HealthReport {
         project_id: project_id.to_string(),
@@ -476,12 +637,29 @@ async fn scan(project_id: &str) {
         outdated_error: None,
         audit: None,
         audit_error: None,
-        engines: EnginesCheck { required: None, installed: installed_node().await, satisfied: None },
+        engines: EnginesCheck {
+            required: None,
+            source: None,
+            installed: installed_ver,
+            satisfied: None,
+            available_versions: node_env.available_versions.clone(),
+            resolved_version: None,
+            manager_available,
+        },
+        checks: None,
         error: None,
     };
 
     // the TS wrapped the phases in try/catch → report.error + 'error' phase
-    let steps = std::panic::AssertUnwindSafe(scan_steps(project_id, &path, package_manager, yarn, &mut report));
+    let steps = std::panic::AssertUnwindSafe(scan_steps(
+        project_id,
+        &project,
+        &path,
+        package_manager,
+        yarn,
+        &node_env,
+        &mut report,
+    ));
     if let Err(panic) = futures::FutureExt::catch_unwind(steps).await {
         let msg = panic
             .downcast_ref::<String>()
@@ -501,24 +679,29 @@ async fn scan(project_id: &str) {
 
 async fn scan_steps(
     project_id: &str,
+    project: &devflow_core::types::Project,
     path: &Path,
     package_manager: PackageManager,
     yarn: Option<u32>,
+    node_env: &devflow_sys::node_version::NodeEnvironment,
     report: &mut HealthReport,
 ) {
+    let pkg = std::fs::read_to_string(path.join("package.json")).ok().and_then(|s| parse_json(&s));
+
     // Package managers commonly exit non-zero when updates exist, so parse
     // stdout regardless of the exit code.
     phase(project_id, HealthPhase::Outdated);
     match outdated_command(package_manager, yarn) {
         None => {
             report.outdated_error = Some(
-                "Modern Yarn does not expose a stable outdated command. Use \"yarn up -i\" for an interactive upgrade review."
+                "Modern Yarn does not expose a stable outdated command. Use \"Update all\" below to upgrade packages."
                     .into(),
             );
         }
         Some(spec) => {
             let out = run_spec(&spec, path, SCAN_TIMEOUT).await;
             report.outdated = parse_outdated_output(&out.stdout);
+            enrich_outdated(&mut report.outdated, pkg.as_ref());
             let stderr = js_trim(&out.stderr);
             if exit_code(&out) != 0 && report.outdated.is_empty() && !stderr.is_empty() {
                 report.outdated_error = stderr.split('\n').next().map(|l| l.trim_end_matches('\r').to_string());
@@ -529,8 +712,9 @@ async fn scan_steps(
     // audit is Pro-gated and needs a lockfile + network
     phase(project_id, HealthPhase::Audit);
     let pm = package_manager.as_str();
+    let lockfile_present = has_manager_lockfile(path, package_manager);
     if license::entitlements().health_audit {
-        if !has_manager_lockfile(path, package_manager) {
+        if !lockfile_present {
             report.audit_error = Some(format!("No {pm} lockfile found — dependency audit needs a lockfile."));
         } else {
             let audit = run_spec(&audit_command(package_manager, yarn), path, SCAN_TIMEOUT).await;
@@ -548,17 +732,386 @@ async fn scan_steps(
         report.audit_error = Some("pro_required".into());
     }
 
-    // engines check
+    // engines & runtime check (uses full project requirement + smart resolution)
     phase(project_id, HealthPhase::Engines);
-    if let Some(pkg) = std::fs::read_to_string(path.join("package.json")).ok().and_then(|s| parse_json(&s)) {
-        if let Some(required) = pkg.get("engines").and_then(|e| e.get("node")).filter(|v| truthy(v)) {
-            let required = js_string(required);
-            report.engines.satisfied = engines_satisfied(&report.engines.installed, &required);
-            report.engines.required = Some(required);
+    let proj_req = detect_project_node_requirement(path);
+    let preferred = store::settings().preferred_node_manager;
+    let resolved = resolve_node_env_with(project, proj_req.as_ref(), node_env, &preferred);
+    report.engines.resolved_version = resolved.resolved_version.clone();
+
+    if let Some(req) = &proj_req {
+        report.engines.required = Some(req.raw.clone());
+        report.engines.source = Some(req.source.clone());
+        let check_ver = resolved.resolved_version.as_deref().unwrap_or(&report.engines.installed);
+        report.engines.satisfied = if check_ver == "unknown" || check_ver.is_empty() {
+            None
+        } else {
+            Some(version_satisfies(check_ver, &req.raw))
+        };
+    }
+
+    // Structural project checks & overall score
+    let pm_available = command_exists(package_manager.as_str()).await;
+    let node_modules_installed = path.join("node_modules").is_dir();
+    let has_env_example = path.join(".env.example").is_file();
+    let has_any_env = [".env", ".env.local", ".env.development", ".env.development.local"]
+        .iter()
+        .any(|f| path.join(f).is_file());
+    let total_deps = pkg
+        .as_ref()
+        .and_then(|p| p.get("dependencies"))
+        .and_then(Value::as_object)
+        .map_or(0, Map::len);
+    let dev_deps = pkg
+        .as_ref()
+        .and_then(|p| p.get("devDependencies"))
+        .and_then(Value::as_object)
+        .map_or(0, Map::len);
+    let mut checks = HealthChecks {
+        score: 100,
+        node_modules_installed,
+        lockfile_present,
+        pm_available,
+        env_example_missing_env: has_env_example && !has_any_env,
+        total_deps,
+        dev_deps,
+    };
+    checks.score = compute_health_score(report, &checks);
+    report.checks = Some(checks);
+
+    phase(project_id, HealthPhase::Done);
+}
+
+// ---------------------------------------------------------------------------
+// executable health actions (update packages, audit fix, install Node)
+
+fn is_safe_pkg_name(name: &str) -> bool {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$").expect("static regex")
+    });
+    !name.is_empty() && name.len() <= 214 && RE.is_match(name)
+}
+
+fn is_safe_target(target: &str) -> bool {
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$").expect("static regex"));
+    RE.is_match(target)
+}
+
+struct ActionGuard(String);
+impl Drop for ActionGuard {
+    fn drop(&mut self) {
+        ACTIVE_ACTIONS.lock().remove(&self.0);
+    }
+}
+
+fn try_lock_action(project_id: &str) -> Option<ActionGuard> {
+    let mut g = ACTIVE_ACTIONS.lock();
+    if g.contains(project_id) {
+        return None;
+    }
+    g.insert(project_id.to_string());
+    Some(ActionGuard(project_id.to_string()))
+}
+
+fn emit_action_log(project_id: &str, stream: LogStream, text: &str) {
+    let clean = strip_ansi(text);
+    for line in clean.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).filter(|l| !js_trim(l).is_empty()) {
+        emit!("health:actionLog", project_id, LogLine::now(stream, line));
+    }
+}
+
+fn emit_action_state(project_id: &str, running: bool, action: &str, ok: Option<bool>, error: Option<String>) {
+    emit!(
+        "health:actionState",
+        project_id,
+        HealthActionState { running, action: action.to_string(), ok, error }
+    );
+}
+
+async fn pump_action_stream<R: AsyncRead + Unpin>(mut r: R, project_id: String, stream: LogStream) {
+    let mut buf = vec![0u8; 8 * 1024];
+    let mut splitter = LineSplitter::default();
+    while let Ok(n) = r.read(&mut buf).await {
+        if n == 0 {
+            break;
+        }
+        for line in splitter.feed(&buf[..n]) {
+            emit_action_log(&project_id, stream, &line);
+        }
+    }
+    if let Some(rest) = splitter.take_partial() {
+        emit_action_log(&project_id, stream, &rest);
+    }
+}
+
+/// Run a shell command for a project inside its resolved Node env, streaming logs to `health:actionLog`.
+async fn run_streaming_action(
+    project: &devflow_core::types::Project,
+    shell_line: &str,
+    use_project_node: bool,
+) -> Result<(), String> {
+    if crate::util::quitting() {
+        return Err("DevFlow is quitting".into());
+    }
+    let mut path_val = spawn_path().await;
+    let mut extra_env: Vec<(String, String)> = Vec::new();
+    let full_cmd = if use_project_node {
+        let node = devflow_sys::node_version::resolve_node_env(project).await;
+        if let Some(dir) = &node.path_prepend {
+            let sep = if cfg!(windows) { ";" } else { ":" };
+            path_val = format!("{dir}{sep}{path_val}");
+        }
+        extra_env.extend(node.env);
+        wrap_command(&node.prefix, shell_line)
+    } else {
+        shell_line.to_string()
+    };
+
+    emit_action_log(&project.id, LogStream::Sys, &format!("$ {full_cmd}"));
+
+    let mut c = proc::shell_command(&full_cmd);
+    c.current_dir(&project.path)
+        .env("PATH", path_val)
+        .env("NO_COLOR", "1")
+        .env("FORCE_COLOR", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    for (k, v) in &extra_env {
+        c.env(k, v);
+    }
+
+    let mut child = c.spawn().map_err(|e| format!("Failed to start command: {e}"))?;
+    let pid = child.id();
+    let _aux = pid.map(track_aux);
+
+    let out_task = child
+        .stdout
+        .take()
+        .map(|o| tokio::spawn(pump_action_stream(o, project.id.clone(), LogStream::Out)));
+    let err_task = child
+        .stderr
+        .take()
+        .map(|e| tokio::spawn(pump_action_stream(e, project.id.clone(), LogStream::Err)));
+
+    let status = match tokio::time::timeout(ACTION_TIMEOUT, child.wait()).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => return Err(e.to_string()),
+        Err(_) => {
+            if let Some(pid) = pid {
+                let _ = tokio::task::spawn_blocking(move || proc::kill_tree(pid)).await;
+            }
+            return Err("Command timed out after 5 minutes.".into());
+        }
+    };
+
+    let readers: Vec<_> = [out_task, err_task].into_iter().flatten().collect();
+    let _ = tokio::time::timeout(Duration::from_millis(1500), futures::future::join_all(readers)).await;
+
+    if status.code() == Some(0) {
+        Ok(())
+    } else {
+        let code = status.code().map_or_else(|| "null".into(), |c| c.to_string());
+        Err(format!("Command exited with code {code}"))
+    }
+}
+
+pub async fn update_packages(project_id: &str, opts: UpdatePackagesOpts) -> HealthActionResult {
+    if license::is_guest() {
+        return HealthActionResult::fail(license::GUEST_ACTION_ERROR);
+    }
+    let Some(project) = store::project(project_id) else {
+        return HealthActionResult::fail("Project not found");
+    };
+    let Some(_guard) = try_lock_action(project_id) else {
+        return HealthActionResult::fail("Another health action is already running for this project.");
+    };
+
+    let path = Path::new(&project.path);
+    let pm = resolve_package_manager(path);
+    let yarn = if pm == PackageManager::Yarn { yarn_major(path).await } else { None };
+    let pkg_json = std::fs::read_to_string(path.join("package.json")).ok().and_then(|s| parse_json(&s));
+    let is_dev_pkg = |name: &str, explicit: Option<bool>| -> bool {
+        if let Some(d) = explicit {
+            return d;
+        }
+        pkg_json
+            .as_ref()
+            .and_then(|p| p.get("devDependencies"))
+            .and_then(Value::as_object)
+            .is_some_and(|m| m.contains_key(name))
+    };
+
+    // Resolve command list to execute
+    let mut commands: Vec<String> = Vec::new();
+    match opts.mode.as_str() {
+        "wanted" => {
+            commands.push(render_command(&update_all_command(pm, yarn)));
+        }
+        "selected-wanted" => {
+            let names: Vec<String> = opts.packages.iter().map(|p| p.name.trim().to_string()).collect();
+            if names.is_empty() {
+                return HealthActionResult::fail("No packages selected.");
+            }
+            if let Some(bad) = names.iter().find(|n| !is_safe_pkg_name(n)) {
+                return HealthActionResult::fail(format!("Invalid package name: {bad}"));
+            }
+            commands.push(render_command(&update_packages_command(pm, &names, false, false, yarn)));
+        }
+        "latest" | "selected-latest" => {
+            let items: Vec<UpdatePkgSpec> = if opts.mode == "latest" && opts.packages.is_empty() {
+                REPORTS
+                    .lock()
+                    .get(project_id)
+                    .map(|r| {
+                        r.outdated
+                            .iter()
+                            .map(|d| UpdatePkgSpec {
+                                name: d.name.clone(),
+                                target: Some(d.latest.clone()),
+                                dev: Some(d.dep_type.as_deref() == Some("devDependencies")),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                opts.packages.clone()
+            };
+            if items.is_empty() {
+                return HealthActionResult::fail("No outdated packages to update.");
+            }
+            let mut prod_specs = Vec::new();
+            let mut dev_specs = Vec::new();
+            for item in &items {
+                let name = item.name.trim();
+                if !is_safe_pkg_name(name) {
+                    return HealthActionResult::fail(format!("Invalid package name: {name}"));
+                }
+                let target = item.target.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "?");
+                let spec = match target {
+                    Some(t) if is_safe_target(t) => format!("{name}@{t}"),
+                    Some(t) => return HealthActionResult::fail(format!("Invalid target version: {t}")),
+                    None => format!("{name}@latest"),
+                };
+                if is_dev_pkg(name, item.dev) {
+                    dev_specs.push(spec);
+                } else {
+                    prod_specs.push(spec);
+                }
+            }
+            if !prod_specs.is_empty() {
+                commands.push(render_command(&update_packages_command(pm, &prod_specs, false, true, yarn)));
+            }
+            if !dev_specs.is_empty() {
+                commands.push(render_command(&update_packages_command(pm, &dev_specs, true, true, yarn)));
+            }
+        }
+        other => return HealthActionResult::fail(format!("Unknown update mode: {other}")),
+    }
+
+    let summary_cmd = commands.join(" && ");
+    emit_action_state(project_id, true, "update", None, None);
+    for cmd in &commands {
+        if let Err(err) = run_streaming_action(&project, cmd, true).await {
+            emit_action_log(project_id, LogStream::Err, &err);
+            emit_action_state(project_id, false, "update", Some(false), Some(err.clone()));
+            activity(ActivityLevel::Err, "Dependency update failed", &format!("{} — {err}", project.name));
+            return HealthActionResult::fail(err);
         }
     }
 
-    phase(project_id, HealthPhase::Done);
+    emit_action_log(project_id, LogStream::Sys, "Dependencies updated. Re-scanning project health...");
+    emit_action_state(project_id, false, "update", Some(true), None);
+    activity(ActivityLevel::Ok, "Dependencies updated", &project.name);
+    queue_scan(project_id);
+    HealthActionResult::success(summary_cmd)
+}
+
+pub async fn audit_fix(project_id: &str, force: bool) -> HealthActionResult {
+    if license::is_guest() {
+        return HealthActionResult::fail(license::GUEST_ACTION_ERROR);
+    }
+    let Some(project) = store::project(project_id) else {
+        return HealthActionResult::fail("Project not found");
+    };
+    let Some(_guard) = try_lock_action(project_id) else {
+        return HealthActionResult::fail("Another health action is already running for this project.");
+    };
+
+    let pm = resolve_package_manager(Path::new(&project.path));
+    let Some(spec) = audit_fix_command(pm, force) else {
+        return HealthActionResult::fail(format!(
+            "{} does not support automated audit fix. Update vulnerable packages directly instead.",
+            pm.as_str()
+        ));
+    };
+    let cmd = render_command(&spec);
+    emit_action_state(project_id, true, "audit-fix", None, None);
+    match run_streaming_action(&project, &cmd, true).await {
+        Ok(()) => {
+            emit_action_log(project_id, LogStream::Sys, "Security audit fix complete. Re-scanning project health...");
+            emit_action_state(project_id, false, "audit-fix", Some(true), None);
+            activity(ActivityLevel::Ok, "Audit fix complete", &project.name);
+            queue_scan(project_id);
+            HealthActionResult::success(cmd)
+        }
+        Err(err) => {
+            emit_action_log(project_id, LogStream::Err, &err);
+            emit_action_state(project_id, false, "audit-fix", Some(false), Some(err.clone()));
+            activity(ActivityLevel::Err, "Audit fix failed", &format!("{} — {err}", project.name));
+            HealthActionResult::fail(err)
+        }
+    }
+}
+
+pub async fn install_node_version(project_id: &str, version: &str, manager_hint: Option<&str>) -> HealthActionResult {
+    if license::is_guest() {
+        return HealthActionResult::fail(license::GUEST_ACTION_ERROR);
+    }
+    let Some(project) = store::project(project_id) else {
+        return HealthActionResult::fail("Project not found");
+    };
+    let Some(_guard) = try_lock_action(project_id) else {
+        return HealthActionResult::fail("Another health action is already running for this project.");
+    };
+
+    let node_env = detect_node_environment_fresh().await;
+    let chosen_mgr = manager_hint
+        .and_then(NodeManager::parse)
+        .filter(|m| *m != NodeManager::System && node_env.managers.has(*m))
+        .or_else(|| {
+            [NodeManager::Fnm, NodeManager::Nvm, NodeManager::Volta]
+                .into_iter()
+                .find(|m| node_env.managers.has(*m))
+        });
+
+    let Some(mgr) = chosen_mgr else {
+        return HealthActionResult::fail("No Node version manager (fnm, nvm, or volta) is installed on this machine.");
+    };
+    let Some((exe, args)) = node_install_command(mgr, version) else {
+        return HealthActionResult::fail(format!("Invalid Node version: {version}"));
+    };
+    let cmd = render_command(&PackageManagerCommand { executable: exe, args });
+
+    emit_action_state(project_id, true, "install-node", None, None);
+    match run_streaming_action(&project, &cmd, false).await {
+        Ok(()) => {
+            invalidate_node_env_cache();
+            emit_action_log(project_id, LogStream::Sys, &format!("Installed Node {version} via {}.", mgr.as_str()));
+            emit_action_state(project_id, false, "install-node", Some(true), None);
+            activity(ActivityLevel::Ok, "Node installed", &format!("Node {version} ({})", mgr.as_str()));
+            queue_scan(project_id);
+            HealthActionResult::success(cmd)
+        }
+        Err(err) => {
+            emit_action_log(project_id, LogStream::Err, &err);
+            emit_action_state(project_id, false, "install-node", Some(false), Some(err.clone()));
+            activity(ActivityLevel::Err, "Node install failed", &err);
+            HealthActionResult::fail(err)
+        }
+    }
 }
 
 async fn drain_queue() {
@@ -612,6 +1165,22 @@ pub fn register() {
     handle("health:scan", |a: Args| async move { Ok(queue_scan(&a.opt_str(0).unwrap_or_default())) });
     handle("health:get", |a: Args| async move { Ok(get_report(&a.opt_str(0).unwrap_or_default())) });
     handle("health:summaries", |_a: Args| async move { Ok(store::health_summaries()) });
+    handle("health:updatePackages", |a: Args| async move {
+        let id = a.opt_str(0).unwrap_or_default();
+        let opts: UpdatePackagesOpts = a.opt(1).unwrap_or_default();
+        Ok(update_packages(&id, opts).await)
+    });
+    handle("health:auditFix", |a: Args| async move {
+        let id = a.opt_str(0).unwrap_or_default();
+        let force = a.raw(1).get("force").and_then(Value::as_bool).unwrap_or(false);
+        Ok(audit_fix(&id, force).await)
+    });
+    handle("health:installNode", |a: Args| async move {
+        let id = a.opt_str(0).unwrap_or_default();
+        let version = a.opt_str(1).unwrap_or_default();
+        let manager = a.opt_str(2);
+        Ok(install_node_version(&id, &version, manager.as_deref()).await)
+    });
 }
 
 #[cfg(test)]
@@ -620,7 +1189,14 @@ mod tests {
     use serde_json::json;
 
     fn dep(name: &str, current: Option<&str>, wanted: &str, latest: &str) -> OutdatedDep {
-        OutdatedDep { name: name.into(), current: current.map(String::from), wanted: wanted.into(), latest: latest.into() }
+        OutdatedDep {
+            name: name.into(),
+            current: current.map(String::from),
+            wanted: wanted.into(),
+            latest: latest.into(),
+            dep_type: None,
+            update_type: None,
+        }
     }
 
     #[test]
@@ -791,7 +1367,16 @@ mod tests {
             outdated_error: None,
             audit: None,
             audit_error: Some("pro_required".into()),
-            engines: EnginesCheck { required: None, installed: "20.1.0".into(), satisfied: None },
+            engines: EnginesCheck {
+                required: None,
+                source: None,
+                installed: "20.1.0".into(),
+                satisfied: None,
+                available_versions: vec![],
+                resolved_version: None,
+                manager_available: None,
+            },
+            checks: None,
             error: None,
         };
         assert_eq!(
@@ -807,5 +1392,21 @@ mod tests {
             serde_json::to_value(s).unwrap(),
             json!({ "scannedAt": 5, "outdatedCount": 0, "vulnHighPlus": 0, "vulnTotal": 0, "enginesOk": null })
         );
+    }
+
+    #[test]
+    fn update_classification_and_safety() {
+        assert_eq!(classify_update(Some("18.2.0"), "19.0.0").as_deref(), Some("major"));
+        assert_eq!(classify_update(Some("18.2.0"), "18.3.0").as_deref(), Some("minor"));
+        assert_eq!(classify_update(Some("18.2.0"), "18.2.5").as_deref(), Some("patch"));
+        assert_eq!(classify_update(Some("18.2.0"), "18.2.0"), None);
+        assert!(is_safe_pkg_name("react"));
+        assert!(is_safe_pkg_name("@payloadcms/next"));
+        assert!(is_safe_pkg_name("next-auth_2.0"));
+        assert!(!is_safe_pkg_name("react; rm -rf /"));
+        assert!(!is_safe_pkg_name(""));
+        assert!(is_safe_target("19.1.0"));
+        assert!(is_safe_target("latest"));
+        assert!(!is_safe_target("1.0.0 && whoami"));
     }
 }

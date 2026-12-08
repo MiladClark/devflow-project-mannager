@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Code2,
+  Copy,
   Eye,
   EyeOff,
   FilePlus2,
@@ -11,6 +13,7 @@ import {
   RefreshCw,
   Rows3,
   Save,
+  Search,
   Trash2,
   Undo2,
 } from 'lucide-react'
@@ -74,6 +77,9 @@ export function EnvEditor({ projectId }: { projectId: string }) {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
   const [pending, setPending] = useState<Pending>(null)
   const [newOpen, setNewOpen] = useState(false)
+  const [filter, setFilter] = useState('')
+  const [copiedRow, setCopiedRow] = useState<number | null>(null)
+  const [examplePairs, setExamplePairs] = useState<Array<{ key: string; value: string }>>([])
 
   const selectedRef = useRef(selected)
   selectedRef.current = selected
@@ -116,6 +122,7 @@ export function EnvEditor({ projectId }: { projectId: string }) {
         if (selectedRef.current !== name) return
         setDirty(false)
         setRevealed(new Set())
+        setFilter('')
         if (res.ok && res.lines) {
           setLines(res.lines)
           setText(toText(res.lines))
@@ -139,6 +146,7 @@ export function EnvEditor({ projectId }: { projectId: string }) {
     setSelected('')
     setListLoaded(false)
     setMessage(null)
+    setExamplePairs([])
     // kept until a list has loaded with it (StrictMode runs this effect twice)
     const wanted = wantedFileRef.current
     void loadFiles(wanted ?? undefined).then(() => {
@@ -161,6 +169,41 @@ export function EnvEditor({ projectId }: { projectId: string }) {
   useEffect(() => {
     void loadContent(selected)
   }, [selected, loadContent])
+
+  // Load .env.example keys so we can surface missing variables in other env files
+  const hasExampleFile = files.some((f) => f.name === '.env.example')
+  useEffect(() => {
+    if (!hasExampleFile) {
+      setExamplePairs([])
+      return
+    }
+    let alive = true
+    void api
+      .readEnvFile(projectId, '.env.example')
+      .then((res) => {
+        if (!alive) return
+        if (res.ok && res.lines) {
+          const seen = new Set<string>()
+          const pairs: Array<{ key: string; value: string }> = []
+          for (const l of res.lines) {
+            const key = l.type === 'pair' ? (l.key ?? '').trim() : ''
+            if (key && !seen.has(key)) {
+              seen.add(key)
+              pairs.push({ key, value: l.value ?? '' })
+            }
+          }
+          setExamplePairs(pairs)
+        } else {
+          setExamplePairs([])
+        }
+      })
+      .catch(() => {
+        if (alive) setExamplePairs([])
+      })
+    return () => {
+      alive = false
+    }
+  }, [projectId, hasExampleFile])
 
   /** Refresh = re-read the folder (files added/removed outside DevFlow) AND the open file. */
   async function refreshNow() {
@@ -241,6 +284,46 @@ export function EnvEditor({ projectId }: { projectId: string }) {
   const hasErrors = Object.values(issues).some((x) => x.level === 'error')
   const pairCount = current.filter((l) => l.type === 'pair').length
   const unparsed = mode === 'text' ? current.filter((l) => l.type === 'raw').length : 0
+
+  const missingFromExample = useMemo(() => {
+    if (!selected || selected === '.env.example' || examplePairs.length === 0) return []
+    const present = new Set<string>()
+    for (const l of current) {
+      if (l.type === 'pair' && l.key?.trim()) present.add(l.key.trim())
+    }
+    return examplePairs.filter((p) => !present.has(p.key))
+  }, [selected, examplePairs, current])
+
+  function addMissingFromExample() {
+    if (missingFromExample.length === 0) return
+    const additions: EnvLine[] = missingFromExample.map((p) => ({
+      type: 'pair',
+      key: p.key,
+      value: p.value,
+      raw: `${p.key}=${p.value}`,
+    }))
+    if (mode === 'text') {
+      const prefix = text.endsWith('\n') || !text ? text : `${text}\n`
+      setText(`${prefix}${additions.map((a) => a.raw).join('\n')}\n`)
+    } else {
+      setLines((ls) => {
+        const at = ls.length && ls[ls.length - 1].type === 'blank' ? ls.length - 1 : ls.length
+        return [...ls.slice(0, at), ...additions, ...ls.slice(at)]
+      })
+    }
+    setDirty(true)
+    setMessage({ ok: true, text: `Added ${additions.length} missing key${additions.length === 1 ? '' : 's'} from .env.example — remember to save.` })
+  }
+
+  async function copyValue(i: number, value: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopiedRow(i)
+      setTimeout(() => setCopiedRow((cur) => (cur === i ? null : cur)), 1400)
+    } catch {
+      /* clipboard unavailable */
+    }
+  }
 
   // ---- saving -------------------------------------------------------------------------
   async function save() {
@@ -390,6 +473,25 @@ export function EnvEditor({ projectId }: { projectId: string }) {
         </p>
       )}
 
+      {missingFromExample.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-200">
+          <AlertTriangle size={13} className="shrink-0 text-amber-400" />
+          <span className="min-w-0 flex-1">
+            Missing {missingFromExample.length} key{missingFromExample.length === 1 ? '' : 's'} defined in <span className="font-mono">.env.example</span>:{' '}
+            <span className="font-mono text-amber-300/90">
+              {missingFromExample
+                .slice(0, 4)
+                .map((p) => p.key)
+                .join(', ')}
+              {missingFromExample.length > 4 ? ` +${missingFromExample.length - 4}` : ''}
+            </span>
+          </span>
+          <Btn size="sm" icon={<Plus size={12} />} onClick={addMissingFromExample}>
+            Add missing
+          </Btn>
+        </div>
+      )}
+
       {/* ---- editor ---- */}
       {loading ? (
         <SkeletonEnvEditor />
@@ -413,71 +515,107 @@ export function EnvEditor({ projectId }: { projectId: string }) {
         </div>
       ) : (
         <div className="animate-content-in flex flex-col gap-1.5 rounded-xl border border-edge bg-panel p-3">
-          {lines.map((l, i) => {
-            if (l.type === 'pair') {
-              const show = revealAll || revealed.has(i)
-              const issue = issues[i]
-              return (
-                <div key={i}>
-                  <div className="flex items-center gap-2">
-                    <input
-                      value={l.key ?? ''}
-                      onChange={(e) => updatePair(i, { key: e.target.value.replace(/[^A-Za-z0-9_.]/g, '') })}
-                      placeholder="KEY"
-                      className={`w-56 rounded-lg border bg-bg px-3 py-1.5 font-mono text-xs text-slate-200 outline-none ${
-                        issue ? (issue.level === 'error' ? 'border-rose-500/60' : 'border-amber-500/60') : 'border-edge focus:border-accent/60'
-                      }`}
-                    />
-                    <input
-                      type={show ? 'text' : 'password'}
-                      value={l.value ?? ''}
-                      onChange={(e) => updatePair(i, { value: e.target.value })}
-                      placeholder="value"
-                      className="min-w-0 flex-1 rounded-lg border border-edge bg-bg px-3 py-1.5 font-mono text-xs text-slate-200 outline-none focus:border-accent/60"
-                    />
-                    <button
-                      onClick={() =>
-                        setRevealed((s) => {
-                          const n = new Set(s)
-                          if (n.has(i)) n.delete(i)
-                          else n.add(i)
-                          return n
-                        })
-                      }
-                      title={show ? 'Mask' : 'Reveal'}
-                      className="text-slate-500 hover:text-slate-300"
-                    >
-                      {show ? <EyeOff size={14} /> : <Eye size={14} />}
-                    </button>
-                    <button onClick={() => removeLine(i)} title="Remove this variable" className="text-slate-500 hover:text-rose-400">
-                      <Trash2 size={14} />
+          {pairCount > 6 && (
+            <div className="relative mb-1">
+              <Search size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-slate-500" />
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter variables by key or value..."
+                className="w-full rounded-lg border border-edge bg-bg py-1.5 pr-3 pl-8 text-xs text-slate-200 outline-none focus:border-accent/60"
+              />
+            </div>
+          )}
+          {(() => {
+            const q = filter.trim().toLowerCase()
+            let shownPairs = 0
+            const rendered = lines.map((l, i) => {
+              if (l.type === 'pair') {
+                if (q) {
+                  const hay = `${l.key ?? ''} ${l.value ?? ''}`.toLowerCase()
+                  if (!hay.includes(q)) return null
+                }
+                shownPairs += 1
+                const show = revealAll || revealed.has(i)
+                const issue = issues[i]
+                return (
+                  <div key={i}>
+                    <div className="flex items-center gap-2">
+                      <input
+                        value={l.key ?? ''}
+                        onChange={(e) => updatePair(i, { key: e.target.value.replace(/[^A-Za-z0-9_.]/g, '') })}
+                        placeholder="KEY"
+                        className={`w-56 rounded-lg border bg-bg px-3 py-1.5 font-mono text-xs text-slate-200 outline-none ${
+                          issue ? (issue.level === 'error' ? 'border-rose-500/60' : 'border-amber-500/60') : 'border-edge focus:border-accent/60'
+                        }`}
+                      />
+                      <input
+                        type={show ? 'text' : 'password'}
+                        value={l.value ?? ''}
+                        onChange={(e) => updatePair(i, { value: e.target.value })}
+                        placeholder="value"
+                        className="min-w-0 flex-1 rounded-lg border border-edge bg-bg px-3 py-1.5 font-mono text-xs text-slate-200 outline-none focus:border-accent/60"
+                      />
+                      <button
+                        onClick={() => void copyValue(i, l.value ?? '')}
+                        title={copiedRow === i ? 'Copied' : 'Copy value'}
+                        className={copiedRow === i ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-300'}
+                      >
+                        {copiedRow === i ? <Check size={14} /> : <Copy size={14} />}
+                      </button>
+                      <button
+                        onClick={() =>
+                          setRevealed((s) => {
+                            const n = new Set(s)
+                            if (n.has(i)) n.delete(i)
+                            else n.add(i)
+                            return n
+                          })
+                        }
+                        title={show ? 'Mask' : 'Reveal'}
+                        className="text-slate-500 hover:text-slate-300"
+                      >
+                        {show ? <EyeOff size={14} /> : <Eye size={14} />}
+                      </button>
+                      <button onClick={() => removeLine(i)} title="Remove this variable" className="text-slate-500 hover:text-rose-400">
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                    {issue && <p className={`mt-0.5 ml-1 text-[11px] ${issue.level === 'error' ? 'text-rose-400' : 'text-amber-300'}`}>{issue.text}</p>}
+                  </div>
+                )
+              }
+              if (q) return null
+              if (l.type === 'comment') {
+                return (
+                  <div key={i} className="group flex items-center gap-2">
+                    <p className="flex-1 truncate px-1 font-mono text-xs text-emerald-600/70" title="Switch to Text to edit comments">
+                      {l.raw}
+                    </p>
+                    <button onClick={() => removeLine(i)} title="Remove this comment" className="text-slate-600 opacity-0 group-hover:opacity-100 hover:text-rose-400">
+                      <Trash2 size={12} />
                     </button>
                   </div>
-                  {issue && <p className={`mt-0.5 ml-1 text-[11px] ${issue.level === 'error' ? 'text-rose-400' : 'text-amber-300'}`}>{issue.text}</p>}
-                </div>
-              )
-            }
-            if (l.type === 'comment') {
-              return (
-                <div key={i} className="group flex items-center gap-2">
-                  <p className="flex-1 truncate px-1 font-mono text-xs text-emerald-600/70" title="Switch to Text to edit comments">
+                )
+              }
+              if (l.type === 'raw') {
+                return (
+                  <p key={i} className="px-1 font-mono text-xs text-amber-300/70" title="Not in KEY=value form — kept as written. Switch to Text to edit it.">
                     {l.raw}
                   </p>
-                  <button onClick={() => removeLine(i)} title="Remove this comment" className="text-slate-600 opacity-0 group-hover:opacity-100 hover:text-rose-400">
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              )
-            }
-            if (l.type === 'raw') {
-              return (
-                <p key={i} className="px-1 font-mono text-xs text-amber-300/70" title="Not in KEY=value form — kept as written. Switch to Text to edit it.">
-                  {l.raw}
-                </p>
-              )
-            }
-            return <div key={i} className="h-1.5" />
-          })}
+                )
+              }
+              return <div key={i} className="h-1.5" />
+            })
+            return (
+              <>
+                {rendered}
+                {q && shownPairs === 0 && (
+                  <p className="py-2 text-center text-xs text-slate-500">No variables matching "{filter}".</p>
+                )}
+              </>
+            )
+          })()}
 
           <button
             onClick={addPair}

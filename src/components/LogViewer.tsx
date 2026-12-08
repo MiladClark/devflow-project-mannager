@@ -24,12 +24,18 @@ export function LogViewer({
   height?: string
 }) {
   const [filter, setFilter] = useState('')
+  const [stream, setStream] = useState<'all' | LogLine['stream']>('all')
   const [autoScroll, setAutoScroll] = useState(true)
   const [copied, setCopied] = useState(false)
   const [input, setInput] = useState('')
   const ref = useRef<HTMLDivElement>(null)
 
-  const visible = filter ? lines.filter((l) => l.text.toLowerCase().includes(filter.toLowerCase())) : lines
+  const errCount = lines.reduce((n, l) => (l.stream === 'err' ? n + 1 : n), 0)
+  const visible = lines.filter((l) => {
+    if (stream !== 'all' && l.stream !== stream) return false
+    if (filter && !l.text.toLowerCase().includes(filter.toLowerCase())) return false
+    return true
+  })
 
   useEffect(() => {
     if (autoScroll && ref.current) ref.current.scrollTop = ref.current.scrollHeight
@@ -60,6 +66,27 @@ export function LogViewer({
     <div className="app-log-viewer">
       <div className="app-log-header">
         <span className="app-log-title">Live Terminal Logs</span>
+        {lines.length > 0 && (
+          <div
+            className="flex items-center rounded-md border p-px"
+            style={{ borderColor: 'var(--log-border)' }}
+            role="radiogroup"
+            aria-label="Log stream"
+          >
+            {(['all', 'out', 'err', 'sys'] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="radio"
+                aria-checked={stream === s}
+                onClick={() => setStream(s)}
+                className={`rounded px-1.5 py-px font-mono text-[10.5px] ${stream === s ? 'app-log-btn-active' : 'app-log-btn'}`}
+              >
+                {s === 'all' ? 'all' : s === 'err' && errCount > 0 ? `err (${errCount})` : s}
+              </button>
+            ))}
+          </div>
+        )}
         <input
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
@@ -87,7 +114,9 @@ export function LogViewer({
         )}
       </div>
       <div ref={ref} className={`app-log-body ${height}`}>
-        {visible.length === 0 && <p className="app-log-empty">No log output.</p>}
+        {visible.length === 0 && (
+          <p className="app-log-empty">{lines.length > 0 ? 'No log lines match the current filter.' : 'No log output.'}</p>
+        )}
         {visible.map((l, i) => (
           <div key={i} className="app-log-line">
             <span className="app-log-time">{clockTime(l.ts)}</span>

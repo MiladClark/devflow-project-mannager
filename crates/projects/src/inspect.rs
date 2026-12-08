@@ -6,12 +6,17 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use devflow_core::{handle_blocking, store, Args, Value};
+use devflow_core::{handle, store, Args, Value};
 use devflow_sys::framework::{read_package_json, sniff_framework, PackageJsonLike};
+use devflow_sys::node_version::{
+    detect_node_environment, detect_project_node_requirement, pick_best_matching, resolve_node_env_with, NodeEnv,
+    NodeEnvironment,
+};
 use devflow_sys::pkgmanager::{pm_run, resolve_package_manager};
+use devflow_sys::PackageManager;
 use regex::Regex;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{json, Map};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Detected<T> {
@@ -52,6 +57,18 @@ pub struct ProjectInspection {
     /// the Node version the project asks for (.nvmrc, .node-version, volta, engines)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node_version: Option<Detected<String>>,
+    /// Full raw semver range or version from project files (e.g. `^22.23.5 || ^24.22.3 || >=26.13.1`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_requirement_raw: Option<String>,
+    /// System Node + detected version managers + installed versions on this machine
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_env: Option<NodeEnvironment>,
+    /// Best installed Node version on this machine that satisfies the project's requirement
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recommended_node_version: Option<String>,
+    /// What Node version / manager DevFlow will actually use for this project right now
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_resolution: Option<NodeEnv>,
     pub compose_files: Vec<String>,
     pub env_files: Vec<String>,
     pub lockfiles: Vec<String>,
@@ -244,6 +261,13 @@ pub fn inspect(dir: &Path, run_command: &str) -> ProjectInspection {
         .collect();
     let env_files = crate::envfiles::list_env_files(dir).into_iter().map(|f| f.name).collect();
 
+    let req = detect_project_node_requirement(dir);
+    let node_version = req
+        .as_ref()
+        .map(|r| Detected { value: r.value.clone(), source: r.source.clone() })
+        .or_else(|| detect_node_version(dir, pkg_json.as_ref()));
+    let node_requirement_raw = req.map(|r| r.raw);
+
     ProjectInspection {
         exists,
         has_package_json,
@@ -259,7 +283,11 @@ pub fn inspect(dir: &Path, run_command: &str) -> ProjectInspection {
         detected_run_command,
         detected_build_command,
         port,
-        node_version: detect_node_version(dir, pkg_json.as_ref()),
+        node_version,
+        node_requirement_raw,
+        node_env: None,
+        recommended_node_version: None,
+        node_resolution: None,
         compose_files,
         env_files,
         lockfiles,
@@ -267,35 +295,119 @@ pub fn inspect(dir: &Path, run_command: &str) -> ProjectInspection {
     }
 }
 
+/// If `cmd` invokes a package.json script via a different package manager
+/// (e.g. `npm run dev` when the project uses `pnpm`), rewrite it to `new_pm`.
+fn sync_pm_command(current: &str, new_pm: PackageManager, detected_default: &str) -> String {
+    let trimmed = current.trim();
+    if trimmed.is_empty() {
+        return detected_default.to_string();
+    }
+    if let Some(script) = script_of(trimmed) {
+        return pm_run(new_pm, &script);
+    }
+    trimmed.to_string()
+}
+
 pub fn register() {
     // [projectId, runCommand?] — runCommand = the (possibly unsaved) value in the form
-    handle_blocking("projects:inspect", |a: Args| {
+    handle("projects:inspect", |a: Args| async move {
         let id = a.str(0)?;
         let Some(p) = store::project(&id) else { return Ok(Value::Null) };
         let run = a.opt_str(1).unwrap_or_else(|| p.run_command.clone());
-        serde_json::to_value(inspect(Path::new(&p.path), &run)).map_err(|e| e.to_string())
+        let path_buf = std::path::PathBuf::from(&p.path);
+        let run_clone = run.clone();
+        let mut info = tokio::task::spawn_blocking(move || inspect(&path_buf, &run_clone))
+            .await
+            .map_err(|e| e.to_string())?;
+        let node_env = detect_node_environment().await;
+        let proj_req = detect_project_node_requirement(Path::new(&p.path));
+        let recommended = proj_req
+            .as_ref()
+            .and_then(|r| pick_best_matching(&node_env.available_versions, &r.raw))
+            .or_else(|| {
+                if proj_req.is_none() {
+                    node_env.system_version.clone()
+                } else {
+                    None
+                }
+            });
+        let preferred = store::settings().preferred_node_manager;
+        let node_res = resolve_node_env_with(&p, proj_req.as_ref(), &node_env, &preferred);
+        info.recommended_node_version = recommended;
+        info.node_resolution = Some(node_res);
+        info.node_env = Some(node_env);
+        serde_json::to_value(info).map_err(|e| e.to_string())
     });
 
     // refresh the detected metadata (framework, labels, output dir, default port,
-    // package manager) from the folder; user-chosen commands/ports are kept
-    handle_blocking("projects:redetect", |a: Args| {
+    // package manager) from the folder. When `syncDefaults` (arg 1) is true, also
+    // sync run/build commands, Node version (matching installed Node), and compose file.
+    handle("projects:redetect", |a: Args| async move {
         let id = a.str(0)?;
+        let sync_defaults = a.opt::<bool>(1).unwrap_or(false);
         let Some(p) = store::project(&id) else { return Ok(Value::Null) };
-        let dir = Path::new(&p.path);
-        if !dir.is_dir() {
+        let path_buf = std::path::PathBuf::from(&p.path);
+        if !path_buf.is_dir() {
             return Ok(Value::Null);
         }
-        let i = inspect(dir, &p.run_command);
-        let patch = json!({
-            "framework": i.framework,
-            "frameworks": i.frameworks,
-            "outputDir": i.output_dir,
-            "defaultPort": i.default_port,
-            "packageManager": i.package_manager,
-        });
-        let updated = store::update_project(&id, patch.as_object().expect("object"));
+        let run_clone = p.run_command.clone();
+        let path_for_inspect = path_buf.clone();
+        let i = tokio::task::spawn_blocking(move || inspect(&path_for_inspect, &run_clone))
+            .await
+            .map_err(|e| e.to_string())?;
+        let effective_default_port = i.port.as_ref().map(|d| d.value).unwrap_or(i.default_port);
+
+        let mut patch = Map::new();
+        patch.insert("framework".into(), json!(i.framework));
+        patch.insert("frameworks".into(), json!(i.frameworks));
+        patch.insert("outputDir".into(), json!(i.output_dir));
+        patch.insert("defaultPort".into(), json!(effective_default_port));
+        patch.insert("packageManager".into(), json!(i.package_manager));
+
+        if sync_defaults {
+            let pm = PackageManager::parse(&i.package_manager).unwrap_or(PackageManager::Npm);
+            let synced_run = sync_pm_command(&p.run_command, pm, &i.detected_run_command);
+            let synced_build = sync_pm_command(&p.build_command, pm, &i.detected_build_command);
+            patch.insert("runCommand".into(), json!(synced_run));
+            patch.insert("buildCommand".into(), json!(synced_build));
+
+            let node_env = detect_node_environment().await;
+            let proj_req = detect_project_node_requirement(&path_buf);
+            let best_node = proj_req
+                .as_ref()
+                .and_then(|r| pick_best_matching(&node_env.available_versions, &r.raw))
+                .or_else(|| proj_req.as_ref().map(|r| r.value.clone()));
+            match best_node {
+                Some(v) => {
+                    patch.insert("nodeVersion".into(), json!(v));
+                }
+                None => {
+                    patch.insert("nodeVersion".into(), Value::Null);
+                }
+            }
+            patch.insert("nodeManager".into(), Value::Null);
+
+            if p.compose_file.as_deref().unwrap_or("").trim().is_empty() {
+                if let Some(first_compose) = i.compose_files.first() {
+                    patch.insert("composeFile".into(), json!(first_compose));
+                }
+            }
+        }
+
+        let updated = store::update_project(&id, &patch);
         crate::projects::notify_changed();
         serde_json::to_value(updated).map_err(|e| e.to_string())
+    });
+
+    // Expose live machine Node environment (system Node + fnm/nvm/volta installed versions)
+    handle("projects:nodeEnv", |a: Args| async move {
+        let refresh = a.opt::<bool>(0).unwrap_or(false);
+        let env = if refresh {
+            devflow_sys::node_version::detect_node_environment_fresh().await
+        } else {
+            detect_node_environment().await
+        };
+        serde_json::to_value(env).map_err(|e| e.to_string())
     });
 }
 

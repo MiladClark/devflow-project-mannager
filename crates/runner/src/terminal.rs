@@ -346,19 +346,36 @@ pub fn shell_command(shell: &str) -> Option<(String, Vec<String>)> {
     }
 }
 
-/// `availableShells()` (Windows branch).
+/// `availableShells()` — Windows shells on Windows, POSIX shells on Unix.
 pub fn available_shells() -> Vec<&'static str> {
-    let mut shells = vec!["powershell"];
-    if let Ok(pf) = std::env::var("ProgramFiles") {
-        if Path::new(&format!("{pf}\\PowerShell\\7\\pwsh.exe")).exists() {
-            shells.insert(0, "pwsh");
+    if cfg!(windows) {
+        let mut shells = vec!["powershell"];
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            if Path::new(&format!("{pf}\\PowerShell\\7\\pwsh.exe")).exists() {
+                shells.insert(0, "pwsh");
+            }
         }
+        if Path::new(GIT_BASH).exists() {
+            shells.push("gitbash");
+        }
+        shells.push("cmd");
+        shells
+    } else {
+        let mut shells = Vec::new();
+        if Path::new("/bin/zsh").exists() {
+            shells.push("zsh");
+        }
+        if Path::new("/bin/bash").exists() {
+            shells.push("bash");
+        }
+        if Path::new("/bin/sh").exists() {
+            shells.push("sh");
+        }
+        if shells.is_empty() {
+            shells.push("sh");
+        }
+        shells
     }
-    if Path::new(GIT_BASH).exists() {
-        shells.push("gitbash");
-    }
-    shells.push("cmd");
-    shells
 }
 
 /// `Math.max(min, value || fallback)` clamped to the PTY's u16 range.
@@ -451,7 +468,7 @@ pub async fn create_session(opts: CreateOpts) -> CreateResult {
     } else {
         resolve_launch(&opts, |_| None)
     };
-    let Launch { file, args, shell, title: shell_title, env } = match launch {
+    let Launch { file, args, shell, title: shell_title, mut env } = match launch {
         Ok(l) => l,
         Err(e) => return CreateResult::fail(e),
     };
@@ -463,7 +480,32 @@ pub async fn create_session(opts: CreateOpts) -> CreateResult {
         .filter(|c| !c.is_empty())
         .or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()))
         .unwrap_or_default();
-    let path = spawn_path().await;
+    let mut path = spawn_path().await;
+
+    // Inherit project env overrides (and NVM bin dir if resolved) for project terminals
+    if let Some(pid) = opts.project_id.as_deref().filter(|p| !p.is_empty()) {
+        if let Some(proj) = devflow_core::store::project(pid) {
+            let mut merged: Vec<(String, String)> = Vec::new();
+            for (k, v) in &proj.env {
+                if !k.is_empty() && !k.contains(['=', '\0']) && !env.iter().any(|(ek, _)| ek == k) {
+                    let s = match v {
+                        Value::String(s) => s.clone(),
+                        other => crate::util::js_string(other),
+                    };
+                    if !s.contains('\0') {
+                        merged.push((k.clone(), s));
+                    }
+                }
+            }
+            let node = devflow_sys::node_version::resolve_node_env(&proj).await;
+            if let Some(dir) = &node.path_prepend {
+                let sep = if cfg!(windows) { ";" } else { ":" };
+                path = format!("{dir}{sep}{path}");
+            }
+            merged.extend(env);
+            env = merged;
+        }
+    }
 
     let spawned = match tokio::task::spawn_blocking(move || spawn_pty(&file, &args, &cwd, cols, rows, &path, &env)).await
     {
@@ -778,7 +820,11 @@ mod tests {
         assert_eq!(shell_command("powershell").map(|c| c.1), Some(vec!["-NoLogo".to_string()]));
         assert_eq!(shell_command("fish"), None);
         let shells = available_shells();
-        assert!(shells.contains(&"powershell") && shells.last() == Some(&"cmd"));
+        if cfg!(windows) {
+            assert!(shells.contains(&"powershell") && shells.last() == Some(&"cmd"));
+        } else {
+            assert!(!shells.is_empty());
+        }
         assert_eq!(dim(None, 80, 20), 80);
         assert_eq!(dim(Some(0.0), 80, 20), 80);
         assert_eq!(dim(Some(10.0), 80, 20), 20);

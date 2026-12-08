@@ -4,7 +4,7 @@ use std::path::Path;
 
 use devflow_core::types::Project;
 use devflow_sys::framework::{sniff_framework, PackageJsonLike};
-use devflow_sys::node_version::parse_engines_node;
+use devflow_sys::node_version::detect_project_node_requirement;
 use devflow_sys::pkgmanager::{pm_run, resolve_package_manager};
 use devflow_sys::slug::sanitize_slug;
 use serde_json::{Map, Value};
@@ -12,9 +12,14 @@ use serde_json::{Map, Value};
 pub const ERR_NO_PACKAGE_JSON: &str = "No package.json found in the selected folder.";
 pub const ERR_BAD_PACKAGE_JSON: &str = "package.json could not be parsed.";
 
-/// `path.basename(dir)`
+/// `path.basename(dir)` — handles both Windows (`\`) and POSIX (`/`) separators.
 pub fn basename(dir: &str) -> String {
-    Path::new(dir).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    let trimmed = dir.trim_end_matches(['\\', '/']);
+    trimmed
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .to_string()
 }
 
 /// `detectProject(dir)` — `Err(message)` for the TS `{ error }` result.
@@ -46,7 +51,14 @@ pub fn detect_project(dir: &str) -> Result<Project, String> {
         String::new()
     };
     let build_command = if pkg.has_script("build") { pm_run(pm, "build") } else { String::new() };
-    let node_version = parse_engines_node(dir_path);
+    let node_version = detect_project_node_requirement(dir_path).map(|r| r.value);
+    let default_port = crate::inspect::detect_port(dir_path, Some(&pkg), &run_command)
+        .map(|d| d.value)
+        .unwrap_or(sniff.default_port);
+    let compose_file = ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]
+        .iter()
+        .find(|f| dir_path.join(f).is_file())
+        .map(|f| f.to_string());
     let name = pkg.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| basename(dir));
 
     Ok(Project {
@@ -60,7 +72,7 @@ pub fn detect_project(dir: &str) -> Result<Project, String> {
         build_command,
         output_dir: sniff.output_dir,
         preferred_port: None,
-        default_port: sniff.default_port,
+        default_port,
         env: Map::new(),
         created_at: devflow_core::now_ms(),
         package_manager: Some(pm.as_str().to_string()),
@@ -68,7 +80,7 @@ pub fn detect_project(dir: &str) -> Result<Project, String> {
         pinned_scripts: None,
         node_version,
         node_manager: None,
-        compose_file: None,
+        compose_file,
         compose_profile: None,
         compose_auto_start: None,
         extra: Map::new(),

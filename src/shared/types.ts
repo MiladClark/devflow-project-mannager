@@ -6,7 +6,7 @@ export type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun'
 
 export type PreferredEditor = 'vscode' | 'cursor' | 'custom'
 
-export type NodeManager = 'system' | 'fnm' | 'nvm' | 'volta'
+export type NodeManager = 'auto' | 'system' | 'fnm' | 'nvm' | 'volta'
 
 export type PreferredNodeManager = 'auto' | 'fnm' | 'nvm' | 'volta' | 'system'
 
@@ -170,6 +170,7 @@ export interface AppSettings {
 export interface ProjectScript {
   name: string
   command: string
+  body?: string
   hidden?: boolean
 }
 
@@ -325,6 +326,8 @@ export interface OutdatedDep {
   current?: string
   wanted: string
   latest: string
+  depType?: string
+  updateType?: 'major' | 'minor' | 'patch'
 }
 
 export interface AuditCounts {
@@ -336,6 +339,16 @@ export interface AuditCounts {
   total: number
 }
 
+export interface HealthChecks {
+  score: number
+  nodeModulesInstalled: boolean
+  lockfilePresent: boolean
+  pmAvailable: boolean
+  envExampleMissingEnv: boolean
+  totalDeps: number
+  devDeps: number
+}
+
 export interface HealthReport {
   projectId: string
   scannedAt: number
@@ -344,7 +357,16 @@ export interface HealthReport {
   outdatedError?: string
   audit: AuditCounts | null
   auditError?: string
-  engines: { required?: string; installed: string; satisfied: boolean | null }
+  engines: {
+    required?: string
+    source?: string
+    installed: string
+    satisfied: boolean | null
+    availableVersions?: string[]
+    resolvedVersion?: string
+    managerAvailable?: string
+  }
+  checks?: HealthChecks
   error?: string
 }
 
@@ -354,9 +376,34 @@ export interface HealthSummary {
   vulnHighPlus: number
   vulnTotal: number
   enginesOk: boolean | null
+  score?: number
 }
 
 export type HealthPhase = 'queued' | 'outdated' | 'audit' | 'engines' | 'done' | 'error'
+
+export interface HealthActionResult {
+  ok: boolean
+  error?: string
+  command?: string
+}
+
+export interface HealthActionState {
+  running: boolean
+  action: string
+  ok?: boolean
+  error?: string
+}
+
+export interface UpdatePkgSpec {
+  name: string
+  target?: string
+  dev?: boolean
+}
+
+export interface UpdatePackagesOpts {
+  mode: 'wanted' | 'latest' | 'selected-wanted' | 'selected-latest'
+  packages?: UpdatePkgSpec[]
+}
 
 // ---- terminal ----
 
@@ -630,6 +677,30 @@ export interface Detected<T> {
   source: string
 }
 
+export interface NodeEnvironment {
+  systemVersion?: string
+  managers: {
+    system: boolean
+    fnm: boolean
+    nvm: boolean
+    volta: boolean
+  }
+  installed: Record<string, string[]>
+  availableVersions: string[]
+}
+
+export interface NodeEnv {
+  env: Record<string, string>
+  prefix: string
+  pathPrepend?: string
+  warning?: string
+  managerUsed?: string
+  resolvedVersion?: string
+  requested?: string
+  satisfied?: boolean
+  missingVersion?: string
+}
+
 export interface ProjectInspection {
   exists: boolean
   hasPackageJson: boolean
@@ -649,6 +720,10 @@ export interface ProjectInspection {
   /** the port the dev server will listen on, from its script, .env or framework config */
   port?: Detected<number>
   nodeVersion?: Detected<string>
+  nodeRequirementRaw?: string
+  nodeEnv?: NodeEnvironment
+  recommendedNodeVersion?: string
+  nodeResolution?: NodeEnv
   composeFiles: string[]
   envFiles: string[]
   lockfiles: string[]
@@ -660,6 +735,7 @@ export interface RunCommandPreview {
   command: string
   env: [string, string][]
   warning?: string | null
+  nodeResolution?: NodeEnv | null
 }
 
 // ---- Build & Setup ----

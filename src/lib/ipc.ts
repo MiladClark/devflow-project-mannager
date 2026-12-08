@@ -42,6 +42,11 @@ import type {
   HealthReport,
   HealthSummary,
   HealthPhase,
+  HealthActionResult,
+  HealthActionState,
+  UpdatePackagesOpts,
+  NodeEnvironment,
+  NodeManager,
   TermShell,
   TermSessionInfo,
   PreferredEditor,
@@ -78,9 +83,13 @@ export interface Api extends NetworkApi, DataApi, RemoteApi, GitApi {
   /** Read the project's files: scripts, port, Node version, package manager… (null if the project is gone). */
   projectsInspect(id: string, runCommand?: string): Promise<ProjectInspection | null>
   /** Detect framework, output folder, default port and package manager again and save them. */
-  projectsRedetect(id: string): Promise<Project | null>
+  projectsRedetect(id: string, syncDefaults?: boolean): Promise<Project | null>
+  /** Probe system Node + installed fnm/nvm/volta versions. */
+  projectsNodeEnv(refresh?: boolean): Promise<NodeEnvironment>
   /** The command the runner would start this project with, optionally with unsaved settings applied. */
   runnerPreviewCommand(id: string, patch?: Partial<Project>): Promise<RunCommandPreview | null>
+  /** Send interactive stdin to a running dev server / build / script process. */
+  runnerSendInput(id: string, data: string): Promise<{ ok: boolean }>
   openFolder(id: string): Promise<void>
   openOutput(id: string): Promise<void>
   openInEditor(id: string, editor?: PreferredEditor): Promise<{ ok: boolean; error?: string }>
@@ -126,9 +135,14 @@ export interface Api extends NetworkApi, DataApi, RemoteApi, GitApi {
   healthScan(projectId: string): Promise<{ queued: boolean; position: number }>
   healthGet(projectId: string): Promise<HealthReport | null>
   healthSummaries(): Promise<Record<string, HealthSummary>>
+  healthUpdatePackages(projectId: string, opts: UpdatePackagesOpts): Promise<HealthActionResult>
+  healthAuditFix(projectId: string, opts?: { force?: boolean }): Promise<HealthActionResult>
+  healthInstallNode(projectId: string, version: string, manager?: NodeManager): Promise<HealthActionResult>
   onHealthStatus(cb: (projectId: string, phase: HealthPhase) => void): () => void
   onHealthResult(cb: (projectId: string, report: HealthReport) => void): () => void
   onHealthSummaries(cb: (summaries: Record<string, HealthSummary>) => void): () => void
+  onHealthActionLog(cb: (projectId: string, line: LogLine) => void): () => void
+  onHealthActionState(cb: (projectId: string, state: HealthActionState) => void): () => void
   termCreate(opts: {
     projectId?: string
     cwd: string
@@ -159,6 +173,7 @@ export interface Api extends NetworkApi, DataApi, RemoteApi, GitApi {
   composePs(projectId: string): Promise<ComposeStatus>
   composeUp(projectId: string): Promise<{ ok: boolean; error?: string }>
   composeDown(projectId: string): Promise<{ ok: boolean; error?: string }>
+  composeRestart(projectId: string, service?: string): Promise<{ ok: boolean; error?: string }>
   composeLogs(projectId: string, service?: string): Promise<{ ok: boolean; error?: string }>
   onComposeLog(cb: (line: LogLine) => void): () => void
   proxyStatus(): Promise<ProxySetupStatus>
@@ -404,7 +419,22 @@ function createMockApi(): Api {
         detectedRunCommand: 'pnpm run dev',
         detectedBuildCommand: 'pnpm run build',
         port: { value: runCommand?.includes('preview') ? 4173 : 5173, source: runCommand?.includes('preview') ? 'vite preview default' : 'package.json scripts.dev (--port)' },
-        nodeVersion: { value: '20', source: '.nvmrc' },
+        nodeVersion: { value: '22', source: '.nvmrc' },
+        nodeRequirementRaw: '^22.0.0',
+        nodeEnv: {
+          systemVersion: '22.14.0',
+          managers: { system: true, fnm: true, nvm: false, volta: false },
+          installed: { fnm: ['22.14.0', '20.18.0'] },
+          availableVersions: ['22.14.0', '20.18.0'],
+        },
+        recommendedNodeVersion: '22.14.0',
+        nodeResolution: {
+          env: {},
+          prefix: '',
+          managerUsed: 'system',
+          resolvedVersion: '22.14.0',
+          satisfied: true,
+        },
         composeFiles: [],
         envFiles: ['.env', '.env.local'],
         lockfiles: ['pnpm-lock.yaml'],
@@ -412,6 +442,12 @@ function createMockApi(): Api {
       }
     },
     projectsRedetect: async (id) => projects.find((x) => x.id === id) ?? null,
+    projectsNodeEnv: async () => ({
+      systemVersion: '22.14.0',
+      managers: { system: true, fnm: true, nvm: false, volta: false },
+      installed: { fnm: ['22.14.0', '20.18.0'] },
+      availableVersions: ['22.14.0', '20.18.0'],
+    }),
     runnerPreviewCommand: async (id, patch) => {
       const p = projects.find((x) => x.id === id)
       if (!p) return null
@@ -422,8 +458,10 @@ function createMockApi(): Api {
         command: port && /vite/.test(cmd) ? `${cmd} --port ${port} --strictPort` : cmd,
         env: port ? [['PORT', String(port)]] : [],
         warning: null,
+        nodeResolution: { env: {}, prefix: '', managerUsed: 'system', resolvedVersion: '22.14.0', satisfied: true },
       }
     },
+    runnerSendInput: async () => ({ ok: false }),
     openFolder: async () => {},
     openOutput: async () => {},
     openInEditor: async () => ({ ok: false, error: 'Not available in browser preview' }),
@@ -443,8 +481,8 @@ function createMockApi(): Api {
     installDeps: async () => ({ ok: false, error: 'Not available in browser preview' }),
     runScript: async () => ({ ok: false, error: 'Not available in browser preview' }),
     listScripts: async () => [
-      { name: 'lint', command: 'npm run lint' },
-      { name: 'test', command: 'npm run test' },
+      { name: 'lint', command: 'npm run lint', body: 'eslint .' },
+      { name: 'test', command: 'npm run test', body: 'vitest run' },
     ],
     startManyProjects: async (ids) => ({ ok: ids.length, failed: [] }),
     stopManyProjects: async (ids) => ({ ok: ids.length, failed: [] }),
@@ -512,18 +550,24 @@ function createMockApi(): Api {
       scannedAt: Date.now() - 3600_000,
       packageManager: 'npm',
       outdated: [
-        { name: 'react', current: '18.3.1', wanted: '18.3.1', latest: '19.0.0' },
-        { name: 'vite', current: '6.0.3', wanted: '6.0.7', latest: '6.0.7' },
+        { name: 'react', current: '18.3.1', wanted: '18.3.1', latest: '19.0.0', depType: 'dependencies', updateType: 'major' },
+        { name: 'vite', current: '6.0.3', wanted: '6.0.7', latest: '6.0.7', depType: 'devDependencies', updateType: 'patch' },
       ],
       audit: { critical: 0, high: 2, moderate: 1, low: 0, info: 0, total: 3 },
-      engines: { required: '>=18', installed: '22.12.0', satisfied: true },
+      engines: { required: '>=18', source: 'package.json engines.node (>=18)', installed: '22.12.0', satisfied: true, availableVersions: ['22.12.0'], resolvedVersion: '22.12.0', managerAvailable: 'fnm' },
+      checks: { score: 72, nodeModulesInstalled: true, lockfilePresent: true, pmAvailable: true, envExampleMissingEnv: false, totalDeps: 12, devDeps: 8 },
     }),
     healthSummaries: async () => ({
-      'mock-1': { scannedAt: Date.now() - 3600_000, outdatedCount: 2, vulnHighPlus: 2, vulnTotal: 3, enginesOk: true },
+      'mock-1': { scannedAt: Date.now() - 3600_000, outdatedCount: 2, vulnHighPlus: 2, vulnTotal: 3, enginesOk: true, score: 72 },
     }),
+    healthUpdatePackages: async () => ({ ok: false, error: 'Not available in browser preview' }),
+    healthAuditFix: async () => ({ ok: false, error: 'Not available in browser preview' }),
+    healthInstallNode: async () => ({ ok: false, error: 'Not available in browser preview' }),
     onHealthStatus: () => noopUnsub,
     onHealthResult: () => noopUnsub,
     onHealthSummaries: () => noopUnsub,
+    onHealthActionLog: () => noopUnsub,
+    onHealthActionState: () => noopUnsub,
     termCreate: async () => ({ ok: false, error: 'Terminal is only available in the desktop app.' }),
     termWrite: () => {},
     termResize: async () => {},
@@ -577,9 +621,10 @@ function createMockApi(): Api {
     dockerLaunch: async () => ({ ok: false, error: 'Not available in browser preview' }),
     onDockerLog: () => noopUnsub,
     composeDetect: async () => 'docker-compose.yml',
-    composePs: async () => ({ ok: true, running: true, file: 'docker-compose.yml', services: [{ name: 'redis', state: 'running', ports: '6379:6379' }] }),
+    composePs: async () => ({ ok: true, running: true, file: 'docker-compose.yml', services: [{ name: 'redis', state: 'running', ports: '6379->6379/tcp' }] }),
     composeUp: async () => ({ ok: false, error: 'Not available in browser preview' }),
     composeDown: async () => ({ ok: false, error: 'Not available in browser preview' }),
+    composeRestart: async () => ({ ok: false, error: 'Not available in browser preview' }),
     composeLogs: async () => ({ ok: true }),
     onComposeLog: () => noopUnsub,
     proxyStatus: async () => ({
